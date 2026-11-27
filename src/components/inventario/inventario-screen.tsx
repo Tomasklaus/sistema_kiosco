@@ -13,7 +13,7 @@ import { EmojiPicker } from "@/components/inventario/emoji-picker";
 import { ProductoFormModal } from "@/components/inventario/producto-form-modal";
 import { beepError, beepOk, buscarPorCodigo, imprimirEtiquetas, normalizarCodigo } from "@/lib/barcode";
 import { EMOJI_FALLBACK, EMOJI_POR_CATEGORIA, esPesable, normalizarNombreCategoria } from "@/lib/producto-ui";
-import { cn, formatARS, formatCantidad, parseNumero } from "@/lib/utils";
+import { cn, formatARS, formatCantidad, nuevoIdOperacion, parseNumero } from "@/lib/utils";
 import type { CategoriaConUso, ProductoUI } from "@/types";
 
 type Cat = { id: string; nombre: string; emoji?: string };
@@ -264,8 +264,15 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
       router.refresh();
     }), [router]);
 
-  const editar = (id: string, campo: "precio_costo" | "precio_venta" | "stock" | "stock_minimo", v: number) =>
-    run(() => actualizarProducto(id, { [campo]: v }), "Guardado");
+  const editar = (id: string, campo: "precio_costo" | "precio_venta" | "stock" | "stock_minimo", v: number, stockAnterior?: number) =>
+    run(() => actualizarProducto(
+      id,
+      { [campo]: v },
+      // Stock: se aplica la diferencia sobre el stock real (migración 0015), no un valor absoluto.
+      campo === "stock" && stockAnterior !== undefined
+        ? { stock_anterior: stockAnterior, operacion_id: nuevoIdOperacion() }
+        : undefined,
+    ), "Guardado");
 
   const renombrar = (id: string, nombre: string) =>
     run(() => actualizarProducto(id, { nombre }), "Nombre actualizado");
@@ -478,7 +485,7 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
                   {!ocultarCostos && (
                     <td className={cn("pr-2 text-right font-medium", margen < 20 ? "text-amber-300" : "text-emerald-400")}>{margen.toFixed(0)}%</td>
                   )}
-                  <td className="pl-6"><EditableCell value={p.stock} onSave={(v) => editar(p.id, "stock", v)} />
+                  <td className="pl-6"><EditableCell value={p.stock} onSave={(v) => editar(p.id, "stock", v, p.stock)} />
                     {esPesable(p) && <span className="ml-0.5 text-[10px] text-slate-500">kg</span>}</td>
                   <td className="pl-4"><EditableCell value={p.stock_minimo} onSave={(v) => editar(p.id, "stock_minimo", v)} />
                     {esPesable(p) && <span className="ml-0.5 text-[10px] text-slate-500">kg</span>}</td>

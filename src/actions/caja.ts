@@ -5,8 +5,8 @@ import { createClient } from "@/lib/supabase/server";
 import { obtenerSesion } from "@/actions/sesion";
 import { puedeVerBitacora } from "@/lib/permisos";
 import type {
-  ActionResult, BitacoraData, CajaData, IngresoStockRow, MetodoPagoEgreso, MovimientoBitacora,
-  RangoBitacora, TurnoBitacora,
+  ActionResult, AfipStatus, BitacoraData, CajaData, IngresoStockRow, MetodoPagoEgreso,
+  MovimientoBitacora, RangoBitacora, TurnoBitacora,
 } from "@/types";
 
 const CAMPOS_MOV = "id, tipo, metodo_pago, monto, descripcion, created_at";
@@ -211,7 +211,30 @@ export async function obtenerBitacora(
     ((equipo.data ?? []) as { id: string; nombre: string | null }[]).map((p) => [p.id, p.nombre || "Usuario"]),
   );
   const nombreDe = (id: string) => nombres.get(id) ?? "Usuario";
-  const filas = migrado ? (movs.data as unknown as MovRaw[]).map((m) => normalizarMov(m, nombreDe)) : [];
+  const filasBase = migrado ? (movs.data as unknown as MovRaw[]).map((m) => normalizarMov(m, nombreDe)) : [];
+
+  // Adjuntar estado fiscal AFIP/ARCA de las ventas (si la migración 0014 ya está aplicada)
+  const ventaIds = [...new Set(filasBase.map((m) => m.venta_id).filter((id): id is string => Boolean(id)))];
+  const afipPorVenta = new Map<string, MovimientoBitacora["afip"]>();
+  if (migrado && ventaIds.length) {
+    const { data: afipRows, error: afipErr } = await supabase
+      .from("ventas")
+      .select("id, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, afip_error")
+      .in("id", ventaIds);
+    if (!afipErr && Array.isArray(afipRows)) {
+      for (const r of afipRows as Array<Record<string, unknown>>) {
+        afipPorVenta.set(String(r.id), {
+          status: ((r.afip_status as AfipStatus | undefined) ?? "none") as AfipStatus,
+          tipo_comprobante: r.tipo_comprobante != null ? Number(r.tipo_comprobante) : null,
+          punto_venta: r.punto_venta != null ? Number(r.punto_venta) : null,
+          numero_comprobante: r.numero_comprobante != null ? Number(r.numero_comprobante) : null,
+          cae: (r.cae as string | null | undefined) ?? null,
+          error: (r.afip_error as string | null | undefined) ?? null,
+        });
+      }
+    }
+  }
+  const filas = filasBase.map((m) => (m.venta_id ? { ...m, afip: afipPorVenta.get(m.venta_id) ?? null } : m));
   // Ingresos de stock de los turnos con egresos, para ofrecer el vínculo
   // "este egreso vino con mercadería" (no escribe nada hasta confirmarlo).
   const turnosDeEgresos = [...new Set(filas.filter((m) => m.tipo.startsWith("egreso")).map((m) => m.turno_id))].slice(0, 20);

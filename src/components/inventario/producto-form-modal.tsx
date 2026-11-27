@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Camera, Link2, Save, Smile, Sparkles, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { actualizarProducto, crearProducto, eliminarProducto } from "@/actions/productos";
@@ -12,7 +12,7 @@ import { METODOS_EGRESO, MOTIVOS_STOCK, type MetodoEgreso } from "@/lib/bitacora
 import {
   EMOJI_FALLBACK, EMOJI_POR_CATEGORIA, normalizarNombreCategoria, normalizarUnidadVenta, redondearStock,
 } from "@/lib/producto-ui";
-import { cn, formatARS, formatCantidad, parseNumeroPositivo } from "@/lib/utils";
+import { cn, formatARS, formatCantidad, nuevoIdOperacion, parseNumeroPositivo } from "@/lib/utils";
 import type { ProductoUI, UnidadVenta } from "@/types";
 
 type Cat = { id: string; nombre: string };
@@ -71,6 +71,11 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
   const [sinCaja, setSinCaja] = useState(false);
   // De dónde salió la plata del egreso (migración 0011).
   const [metodoPago, setMetodoPago] = useState<MetodoEgreso>("efectivo");
+  // Id de este guardado: si se reintenta (red lenta, doble clic) la base no
+  // vuelve a sumar el stock (migración 0015).
+  const [operacionId] = useState(() => nuevoIdOperacion());
+  // Candado síncrono: `guardando` (estado) llega tarde ante un doble clic.
+  const guardandoRef = useRef(false);
 
   const set = (parcial: Partial<FormProducto>) => setForm((f) => ({ ...f, ...parcial }));
 
@@ -103,7 +108,7 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
   const guardar = async () => {
     // Se impide un segundo envío mientras el primero está en curso (doble clic
     // duplicaría el producto // reenviaría el ajuste de stock).
-    if (guardando) return;
+    if (guardando || guardandoRef.current) return;
     if (!form.nombre.trim()) return toast.error("El nombre es obligatorio");
     if (!form.venta || parseNumeroPositivo(form.venta) < 0) return toast.error("Ingresá un precio de venta válido");
     if (editando && stockCambio !== 0 && !motivo) {
@@ -113,55 +118,69 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
       return toast.error("Un producto por unidad no puede tener stock con decimales: ajustá el stock");
     }
 
+    guardandoRef.current = true;
     setGuardando(true);
+    const terminar = () => { guardandoRef.current = false; setGuardando(false); };
 
-    // Si eligió "+ Nueva categoría…", la creamos primero y usamos su id
-    let categoriaId: string | null = form.cat === NUEVA_CATEGORIA ? null : form.cat || null;
-    if (form.cat === NUEVA_CATEGORIA) {
-      const nombreCat = normalizarNombreCategoria(catNueva);
-      if (!nombreCat) {
-        setGuardando(false);
-        return toast.error("Escribí el nombre de la categoría nueva");
+    try {
+      // Si eligió "+ Nueva categoría…", la creamos primero y usamos su id
+      let categoriaId: string | null = form.cat === NUEVA_CATEGORIA ? null : form.cat || null;
+      if (form.cat === NUEVA_CATEGORIA) {
+        const nombreCat = normalizarNombreCategoria(catNueva);
+        if (!nombreCat) {
+          terminar();
+          return toast.error("Escribí el nombre de la categoría nueva");
+        }
+        const rc = await crearCategoria({ nombre: nombreCat });
+        if (!rc.ok || !rc.data) {
+          terminar();
+          return toast.error(rc.error ?? "No se pudo crear la categoría");
+        }
+        categoriaId = rc.data.id;
+        // Si el guardado del producto falla, el reintento usa la categoría ya creada.
+        set({ cat: rc.data.id });
+        toast.success(`Categoría "${rc.data.nombre}" creada`);
       }
-      const rc = await crearCategoria({ nombre: nombreCat });
-      if (!rc.ok || !rc.data) {
-        setGuardando(false);
-        return toast.error(rc.error ?? "No se pudo crear la categoría");
-      }
-      categoriaId = rc.data.id;
-      toast.success(`Categoría "${rc.data.nombre}" creada`);
+
+      const datos = {
+        categoria_id: categoriaId,
+        nombre: form.nombre,
+        precio_costo: parseNumeroPositivo(form.costo),
+        precio_venta: parseNumeroPositivo(form.venta),
+        // La cantidad comprada/cargada, nunca un precio ni un total.
+        stock: redondearStock(parseNumeroPositivo(form.stock)),
+        stock_minimo: redondearStock(parseNumeroPositivo(form.minimo)),
+        codigo_barras: form.codigo,
+        emoji: form.emoji || null,
+        acceso_rapido: form.favorito,
+        unidad_venta: form.unidad,
+      };
+      const r = editando
+        ? await actualizarProducto(producto!.id, datos, {
+            motivo: motivo || undefined,
+            detalle: detalleStock.trim() || undefined,
+            referencia: referenciaStock.trim() || undefined,
+            afecta_caja: afectaCaja,
+            // Los pagos por transferencia / MP no descuentan el efectivo de la caja.
+            metodo_pago: metodoPago,
+            // Se aplica la DIFERENCIA sobre el stock real (no se pisan ventas
+            // hechas mientras el formulario estaba abierto) y un reintento con el
+            // mismo id no suma dos veces.
+            stock_anterior: Number(producto?.stock ?? 0),
+            operacion_id: operacionId,
+          })
+        : await crearProducto({ ...datos, codigo_barras: form.codigo });
+      terminar();
+
+      if (!r.ok) return toast.error(r.error ?? "Error al guardar");
+      const mensaje = editando ? "Producto actualizado" : "Producto creado";
+      toast.success(mensaje);
+      onSaved?.(mensaje);
+      onClose();
+    } catch (e) {
+      terminar();
+      toast.error(e instanceof Error ? e.message : "Error al guardar");
     }
-
-    const datos = {
-      categoria_id: categoriaId,
-      nombre: form.nombre,
-      precio_costo: parseNumeroPositivo(form.costo),
-      precio_venta: parseNumeroPositivo(form.venta),
-      // La cantidad comprada/cargada, nunca un precio ni un total.
-      stock: redondearStock(parseNumeroPositivo(form.stock)),
-      stock_minimo: redondearStock(parseNumeroPositivo(form.minimo)),
-      codigo_barras: form.codigo,
-      emoji: form.emoji || null,
-      acceso_rapido: form.favorito,
-      unidad_venta: form.unidad,
-    };
-    const r = editando
-      ? await actualizarProducto(producto!.id, datos, {
-          motivo: motivo || undefined,
-          detalle: detalleStock.trim() || undefined,
-          referencia: referenciaStock.trim() || undefined,
-          afecta_caja: afectaCaja,
-          // Los pagos por transferencia / MP no descuentan el efectivo de la caja.
-          metodo_pago: metodoPago,
-        })
-      : await crearProducto({ ...datos, codigo_barras: form.codigo });
-    setGuardando(false);
-
-    if (!r.ok) return toast.error(r.error ?? "Error al guardar");
-    const mensaje = editando ? "Producto actualizado" : "Producto creado";
-    toast.success(mensaje);
-    onSaved?.(mensaje);
-    onClose();
   };
 
   const confirmarBorrado = async () => {
@@ -348,6 +367,10 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
                         );
                       })}
                     </div>
+                    <p className="text-[10px] text-slate-500">
+                      Sólo documenta con qué se pagó la mercadería: no registra el pago. El dinero se carga una
+                      sola vez desde Caja → Registrar gasto (marcando “vinculado a un ingreso de stock”).
+                    </p>
                   </div>
                 )}
 

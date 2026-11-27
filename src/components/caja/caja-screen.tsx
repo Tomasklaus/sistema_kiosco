@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownCircle, ArrowUpCircle, ClipboardList, Lock, MinusCircle, PlusCircle } from "lucide-react";
+import { ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, ClipboardList, Lock, MinusCircle, PlusCircle, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { abrirTurno, cerrarTurno, registrarEgreso, registrarEgresoConStock } from "@/actions/caja";
 import { BitacoraModal } from "@/components/caja/bitacora-modal";
@@ -15,6 +15,7 @@ import type {
 
 const BILLETES = [20000, 10000, 2000, 1000, 500, 200, 100];
 const esIngreso = (m: MovimientoCajaRow) => m.tipo.startsWith("ingreso");
+const esStock = (m: MovimientoCajaRow) => m.tipo === "nota_stock";
 /** Estado en blanco del panel "Registrar Gasto" (pago en efectivo por defecto). */
 const GASTO_VACIO = {
   concepto: "", monto: "", detalle: "", conStock: false, motivo: "compra_proveedor", referencia: "",
@@ -37,6 +38,7 @@ export function CajaScreen({
   const [conteo, setConteo] = useState<Record<number, string>>({});
   const [gasto, setGasto] = useState(GASTO_VACIO);
   const [fondo, setFondo] = useState("");
+  const guardandoGastoRef = useRef(false);
 
   const verBitacora = puedeVerBitacora(rol);
 
@@ -49,12 +51,14 @@ export function CajaScreen({
     // negocio que no entran al arqueo (migración 0011).
     const sum = (f: (m: MovimientoCajaRow) => boolean) => movs.filter(f).reduce((a, m) => a + Number(m.monto), 0);
     const efectivo = sum((m) => esIngreso(m) && normalizarMetodoEgreso(m.metodo_pago) === "efectivo");
-    const digital = sum((m) => esIngreso(m) && m.tipo !== "nota_stock" && normalizarMetodoEgreso(m.metodo_pago) !== "efectivo");
-    const egresos = sum((m) => !esIngreso(m) && m.tipo !== "nota_stock");
-    const egresosDigital = sum((m) => !esIngreso(m) && m.tipo !== "nota_stock" && normalizarMetodoEgreso(m.metodo_pago) !== "efectivo");
+    const digital = sum((m) => esIngreso(m) && !esStock(m) && normalizarMetodoEgreso(m.metodo_pago) !== "efectivo");
+    const egresos = sum((m) => !esIngreso(m) && !esStock(m));
+    const egresosEfectivo = sum((m) => !esIngreso(m) && !esStock(m) && normalizarMetodoEgreso(m.metodo_pago) === "efectivo");
+    const egresosDigital = sum((m) => !esIngreso(m) && !esStock(m) && normalizarMetodoEgreso(m.metodo_pago) !== "efectivo");
+    const netoDigital = digital - egresosDigital;
     // Misma cuenta que cerrar_turno: fondo + ingresos en efectivo − egresos en efectivo.
     const esperado = fondoInicial + movs.reduce((a, m) => a + aporteEfectivo(m.tipo, m.metodo_pago, Number(m.monto)), 0);
-    return { efectivo, digital, egresos, egresosDigital, esperado };
+    return { efectivo, digital, egresos, egresosEfectivo, egresosDigital, netoDigital, esperado };
   }, [movs, fondoInicial]);
 
 
@@ -84,37 +88,43 @@ export function CajaScreen({
   }
 
   const registrarGasto = () => {
+    if (pending || guardandoGastoRef.current) return;
     const monto = parseNumero(gasto.monto);
     if (!gasto.concepto || monto === null || monto <= 0) return toast.error("Completá concepto y monto");
     if (gasto.conStock && !gasto.detalle) {
       return toast.error("Indicá qué mercadería ingresó (producto y cantidad) o desmarcá el ingreso de stock");
     }
+    guardandoGastoRef.current = true;
     start(async () => {
-      // Con ingreso de stock, el detalle queda además como línea de bitácora.
-      const r = gasto.conStock
-        ? await registrarEgresoConStock({
-            monto,
-            concepto: gasto.concepto,
-            detalle: gasto.detalle,
-            motivo: gasto.motivo,
-            referencia: gasto.referencia || null,
-            metodo_pago: gasto.metodo,
-          })
-        : await registrarEgreso(monto, gasto.concepto, {
-            detalle: gasto.detalle,
-            referencia: gasto.referencia || null,
-            metodo_pago: gasto.metodo,
-          });
-      if (!r.ok) return toast.error(r.error);
-      const comoSePago = gasto.metodo === "efectivo" ? "en efectivo" : "por transferencia / Mercado Pago";
-      toast.success(
-        gasto.conStock
-          ? `Gasto ${comoSePago} registrado y vinculado al ingreso de stock. Cargá los productos desde Inventario.`
-          : `Gasto ${comoSePago} registrado`,
-      );
-      setGasto(GASTO_VACIO);
-      setPanel("none");
-      router.refresh();
+      try {
+        // Con ingreso de stock, el detalle queda además como línea de bitácora.
+        const r = gasto.conStock
+          ? await registrarEgresoConStock({
+              monto,
+              concepto: gasto.concepto,
+              detalle: gasto.detalle,
+              motivo: gasto.motivo,
+              referencia: gasto.referencia || null,
+              metodo_pago: gasto.metodo,
+            })
+          : await registrarEgreso(monto, gasto.concepto, {
+              detalle: gasto.detalle,
+              referencia: gasto.referencia || null,
+              metodo_pago: gasto.metodo,
+            });
+        if (!r.ok) return toast.error(r.error);
+        const comoSePago = gasto.metodo === "efectivo" ? "en efectivo" : "por transferencia / Mercado Pago";
+        toast.success(
+          gasto.conStock
+            ? `Gasto ${comoSePago} registrado y vinculado al ingreso de stock. Cargá los productos desde Inventario.`
+            : `Gasto ${comoSePago} registrado`,
+        );
+        setGasto(GASTO_VACIO);
+        setPanel("none");
+        router.refresh();
+      } finally {
+        guardandoGastoRef.current = false;
+      }
     });
   };
 
@@ -126,15 +136,31 @@ export function CajaScreen({
   });
 
   const kpis = [
-    { t: "Fondo Inicial", v: fondoInicial, c: "from-slate-500/25 to-slate-500/5 border-slate-400/20 text-slate-200" },
-    { t: "Ventas Efectivo", v: k.efectivo, c: "from-emerald-500/25 to-emerald-500/5 border-emerald-400/30 text-emerald-300" },
-    { t: "Ventas Digitales", v: k.digital, c: "from-sky-500/25 to-sky-500/5 border-sky-400/30 text-sky-300" },
-    { t: "Egresos", v: k.egresos, c: "from-red-500/25 to-red-500/5 border-red-400/30 text-red-300" },
+    {
+      t: "Fondo Inicial",
+      v: fondoInicial,
+      sub: "Efectivo al abrir turno",
+      c: "from-slate-500/25 to-slate-500/5 border-slate-400/20 text-slate-200",
+    },
+    {
+      t: "Efectivo (Ventas / Egresos)",
+      v: k.efectivo,
+      sub: `Egresos efvo.: −${formatARS(k.egresosEfectivo)}`,
+      c: "from-emerald-500/25 to-emerald-500/5 border-emerald-400/30 text-emerald-300",
+    },
+    {
+      t: "Transf. / Mercado Pago",
+      v: k.digital,
+      sub: `Egresos digital: −${formatARS(k.egresosDigital)} · Neto: ${formatARS(k.netoDigital)}`,
+      c: "from-sky-500/25 to-sky-500/5 border-sky-400/30 text-sky-300",
+    },
+    {
+      t: "Egresos Totales",
+      v: k.egresos,
+      sub: `${formatARS(k.egresosEfectivo)} efvo. · ${formatARS(k.egresosDigital)} transf./MP`,
+      c: "from-red-500/25 to-red-500/5 border-red-400/30 text-red-300",
+    },
   ];
-  // Cuánto de esos egresos salió por transferencia / MP (no toca la caja física).
-  const notaEgresos = k.egresosDigital > 0
-    ? `${formatARS(k.egresosDigital)} por transferencia / MP (no sale de la caja)`
-    : "";
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -143,23 +169,35 @@ export function CajaScreen({
           <div key={x.t} className={cn("rounded-2xl border bg-gradient-to-br p-3.5 sm:p-5", x.c)}>
             <p className="text-[10px] sm:text-xs uppercase tracking-wider opacity-70 font-semibold">{x.t}</p>
             <p className="mt-1 sm:mt-2 text-xl sm:text-2xl font-bold truncate">{formatARS(x.v)}</p>
-            {x.t === "Egresos" && notaEgresos && (
-              <p className="mt-0.5 truncate text-[10px] text-sky-300/80" title={notaEgresos}>{notaEgresos}</p>
+            {x.sub && (
+              <p className="mt-0.5 truncate text-[10px] opacity-80" title={x.sub}>{x.sub}</p>
             )}
           </div>
         ))}
       </div>
 
-      <div className="panel flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-emerald-400/30 p-4 sm:px-6 sm:py-4">
-        <div>
-          <p className="text-[10px] sm:text-xs uppercase tracking-wider text-slate-400 font-semibold">Efectivo esperado en caja</p>
-          <p className="glow-total text-3xl sm:text-4xl font-extrabold">{formatARS(k.esperado)}</p>
-          <p className="text-[11px] text-slate-500">
-            Fondo + ventas en efectivo − egresos en efectivo
-            <span className="text-sky-300/80"> · los pagos por transferencia / MP no descuentan la caja</span>
-          </p>
+      <div className="panel flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 border-emerald-400/30 p-4 sm:px-6 sm:py-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 w-full lg:w-auto">
+          <div>
+            <p className="flex items-center gap-1.5 text-[10px] sm:text-xs uppercase tracking-wider text-emerald-300/90 font-semibold">
+              <Banknote className="size-3.5" /> Efectivo esperado en caja (físico)
+            </p>
+            <p className="glow-total text-3xl sm:text-4xl font-extrabold">{formatARS(k.esperado)}</p>
+            <p className="text-[11px] text-slate-400">
+              Fondo ({formatARS(fondoInicial)}) + ventas efvo. ({formatARS(k.efectivo)}) − egresos efvo. ({formatARS(k.egresosEfectivo)})
+            </p>
+          </div>
+          <div className="rounded-xl border border-sky-400/25 bg-sky-400/5 px-3.5 py-2.5 text-xs">
+            <p className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-sky-300">
+              <Smartphone className="size-3.5" /> Cobros digitales (Transf. / MP / Tarjeta)
+            </p>
+            <p className="mt-0.5 text-lg font-extrabold text-sky-200">{formatARS(k.netoDigital)}</p>
+            <p className="text-[10px] text-slate-400">
+              +{formatARS(k.digital)} cobros − {formatARS(k.egresosDigital)} pagos · No se suma a los billetes
+            </p>
+          </div>
         </div>
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
           {verBitacora && (
             <button onClick={() => setBitacora(true)}
               className="flex-1 sm:flex-initial flex items-center justify-center gap-2 rounded-xl border border-sky-400/30 bg-sky-400/10 px-4 py-2.5 text-xs sm:text-sm font-medium text-sky-200 hover:bg-sky-400/20 transition">
@@ -252,19 +290,46 @@ export function CajaScreen({
       )}
 
       {panel === "arqueo" && (
-        <div className="panel border-emerald-400/30 p-5">
-          <p className="mb-3 text-sm font-semibold">Contá los billetes reales</p>
-          <div className="grid grid-cols-7 gap-2">
-            {BILLETES.map((b) => (
-              <label key={b} className="text-center text-[11px] text-slate-400">
-                {formatARS(b)}
-                <input value={conteo[b] ?? ""} onChange={(e) => setConteo({ ...conteo, [b]: e.target.value.replace(/[^\d.,]/g, "") })}
-                  placeholder="0" inputMode="decimal" className={cn(input, "mt-1 w-full text-center")} />
-              </label>
-            ))}
+        <div className="panel border-emerald-400/30 p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/5 p-3 text-xs space-y-1">
+              <p className="font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                <Banknote className="size-4" /> Arqueo de Efectivo Físico
+              </p>
+              <div className="flex justify-between text-slate-300"><span>Fondo inicial:</span><b>{formatARS(fondoInicial)}</b></div>
+              <div className="flex justify-between text-emerald-300"><span>+ Ventas en efectivo:</span><b>+{formatARS(k.efectivo)}</b></div>
+              <div className="flex justify-between text-red-300"><span>− Egresos en efectivo:</span><b>−{formatARS(k.egresosEfectivo)}</b></div>
+              <div className="flex justify-between border-t border-white/10 pt-1 text-sm font-extrabold text-white">
+                <span>Efectivo esperado en cajón:</span><span>{formatARS(k.esperado)}</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-sky-400/30 bg-sky-400/5 p-3 text-xs space-y-1">
+              <p className="font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                <Smartphone className="size-4" /> Transferencia / Mercado Pago (No entra al conteo)
+              </p>
+              <div className="flex justify-between text-sky-200"><span>+ Cobros digitales:</span><b>+{formatARS(k.digital)}</b></div>
+              <div className="flex justify-between text-red-300"><span>− Egresos por transf. / MP:</span><b>−{formatARS(k.egresosDigital)}</b></div>
+              <div className="flex justify-between border-t border-white/10 pt-1 text-sm font-extrabold text-sky-200">
+                <span>Saldo digital del turno:</span><span>{formatARS(k.netoDigital)}</span>
+              </div>
+              <p className="text-[10px] text-slate-400 pt-0.5">Verificá este importe en tu cuenta de Mercado Pago / banco.</p>
+            </div>
           </div>
-          <div className="mt-4 flex items-center justify-between">
-            <p className="text-sm">Contado: <b>{formatARS(contado)}</b> · Diferencia:{" "}
+
+          <div>
+            <p className="mb-2 text-sm font-semibold">Contá únicamente los billetes físicos del cajón</p>
+            <div className="grid grid-cols-7 gap-2">
+              {BILLETES.map((b) => (
+                <label key={b} className="text-center text-[11px] text-slate-400">
+                  {formatARS(b)}
+                  <input value={conteo[b] ?? ""} onChange={(e) => setConteo({ ...conteo, [b]: e.target.value.replace(/[^\d.,]/g, "") })}
+                    placeholder="0" inputMode="decimal" className={cn(input, "mt-1 w-full text-center")} />
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-sm">Efectivo contado: <b>{formatARS(contado)}</b> · Diferencia de caja física:{" "}
               <b className={diff === 0 ? "text-emerald-400" : diff > 0 ? "text-sky-300" : "text-red-400"}>{formatARS(diff)}</b></p>
             <button onClick={cerrar} disabled={pending} className="rounded-lg bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Confirmar cierre</button>
           </div>
@@ -277,7 +342,13 @@ export function CajaScreen({
           {[...movs].reverse().map((m) => (
             <li key={m.id} className="relative flex items-center justify-between rounded-lg px-3 py-2.5 hover:bg-white/[0.03]">
               <span className="absolute -left-[34px] grid size-5 place-items-center rounded-full bg-[#0b1020]">
-                {esIngreso(m) ? <PlusCircle className="size-5 text-emerald-400" /> : <MinusCircle className="size-5 text-red-400" />}
+                {esIngreso(m) ? (
+                  <PlusCircle className="size-5 text-emerald-400" />
+                ) : esStock(m) ? (
+                  <Boxes className="size-5 text-sky-300" />
+                ) : (
+                  <MinusCircle className="size-5 text-red-400" />
+                )}
               </span>
               <div className="flex items-center gap-3 sm:gap-4">
                 <span suppressHydrationWarning className="w-[74px] shrink-0 font-mono text-[10px] leading-tight text-slate-500">
@@ -286,7 +357,11 @@ export function CajaScreen({
                   {new Date(m.created_at).toLocaleTimeString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", hour: "2-digit", minute: "2-digit" })}
                 </span>
                 <span className="text-sm">{m.descripcion ?? m.tipo}</span>
-                {m.tipo !== "nota_stock" && (
+                {esStock(m) ? (
+                  <span className="rounded border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                    Ajuste de stock
+                  </span>
+                ) : (
                   <span
                     className={cn(
                       "rounded border px-1.5 py-0.5 text-[10px] font-semibold",
@@ -300,10 +375,14 @@ export function CajaScreen({
                   </span>
                 )}
               </div>
-              <span className={cn("flex items-center gap-1 font-semibold", esIngreso(m) ? "text-emerald-400" : "text-red-400")}>
-                {esIngreso(m) ? <ArrowUpCircle className="size-4" /> : <ArrowDownCircle className="size-4" />}
-                {esIngreso(m) ? "+" : "−"}{formatARS(Number(m.monto))}
-              </span>
+              {esStock(m) ? (
+                <span className="text-xs font-medium text-slate-500">sin dinero</span>
+              ) : (
+                <span className={cn("flex items-center gap-1 font-semibold", esIngreso(m) ? "text-emerald-400" : "text-red-400")}>
+                  {esIngreso(m) ? <ArrowUpCircle className="size-4" /> : <ArrowDownCircle className="size-4" />}
+                  {esIngreso(m) ? "+" : "−"}{formatARS(Number(m.monto))}
+                </span>
+              )}
             </li>
           ))}
           {!movs.length && <li className="py-6 text-sm text-slate-500">Todavía no hay movimientos en este turno.</li>}

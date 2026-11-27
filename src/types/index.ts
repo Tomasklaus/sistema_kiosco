@@ -130,6 +130,14 @@ export interface MovimientoBitacora {
   usuario_id: string;
   usuario: string;
   venta_id: string | null;
+  afip?: {
+    status: AfipStatus;
+    tipo_comprobante: number | null;
+    punto_venta: number | null;
+    numero_comprobante: number | null;
+    cae: string | null;
+    error: string | null;
+  } | null;
 }
 
 /** Ingreso de stock registrado en un turno, para cruzar con los egresos. */
@@ -203,4 +211,113 @@ export interface ReporteData {
   pagos: Record<MetodoPago, number>;
   topUnidades: [string, number][];
   topRentabilidad: [string, number][];
+}
+
+// =========================================================
+// Facturación Electrónica AFIP / ARCA
+// =========================================================
+export type CondicionIvaEmisor = "monotributo" | "responsable_inscripto";
+export type AfipEnvironment = "homologacion" | "produccion";
+export type AfipStatus = "none" | "pending" | "authorized" | "error";
+export type TipoComprobanteAfip = 1 | 6 | 11;
+export type DocTipoAfip = 80 | 96 | 99;
+export type CondicionIvaReceptorAfip = 1 | 4 | 5 | 6;
+
+export interface AfipConfigPublic {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  cuit: string;
+  punto_venta: number;
+  condicion_iva: CondicionIvaEmisor;
+  razon_social: string | null;
+  domicilio_comercial: string | null;
+  ingresos_brutos: string | null;
+  inicio_actividades: string | null;
+  environment: AfipEnvironment;
+  enabled: boolean;
+  has_cert: boolean;
+  has_key: boolean;
+  last_test_at: string | null;
+  last_test_ok: boolean | null;
+  last_test_message: string | null;
+  updated_at: string;
+}
+
+export interface AfipEmitirResponse {
+  ok: boolean;
+  venta_id: string;
+  afip_status: AfipStatus;
+  tipo_comprobante: number | null;
+  punto_venta: number | null;
+  numero_comprobante: number | null;
+  cae: string | null;
+  cae_vencimiento: string | null;
+  qr_data: string | null;
+  error?: string;
+}
+
+export interface VentaItemTicket {
+  nombre_producto: string;
+  cantidad: number;
+  precio_unitario: number;
+  subtotal: number;
+}
+
+export interface TicketFiscalData {
+  venta_id: string;
+  created_at: string;
+  total: number;
+  metodo_pago: MetodoPago;
+  monto_recibido: number | null;
+  vuelto: number | null;
+  estado_venta: "completada" | "anulada";
+  items: VentaItemTicket[];
+  emisor: {
+    nombre_negocio: string;
+    razon_social: string | null;
+    cuit: string | null;
+    condicion_iva: CondicionIvaEmisor | null;
+    domicilio_comercial: string | null;
+    ingresos_brutos: string | null;
+    inicio_actividades: string | null;
+    environment: AfipEnvironment | null;
+  };
+  fiscal: {
+    afip_status: AfipStatus;
+    tipo_comprobante: number | null;
+    punto_venta: number | null;
+    numero_comprobante: number | null;
+    cae: string | null;
+    cae_vencimiento: string | null;
+    qr_data: string | null;
+    afip_error: string | null;
+    receptor_doc_tipo: number | null;
+    receptor_doc_nro: string | null;
+    receptor_condicion_iva: number | null;
+    afip_emitted_at: string | null;
+  };
+}
+
+export interface VentaHistorialRow {
+  id: string;
+  created_at: string;
+  total: number;
+  metodo_pago: MetodoPago;
+  estado: "completada" | "anulada";
+  usuario: string;
+  cliente: string | null;
+  items_resumen: string;
+  cantidad_items: number;
+  afip_status: AfipStatus;
+  tipo_comprobante: number | null;
+  punto_venta: number | null;
+  numero_comprobante: number | null;
+  cae: string | null;
+  cae_vencimiento: string | null;
+  qr_data: string | null;
+  afip_error: string | null;
+  receptor_doc_tipo: number | null;
+  receptor_doc_nro: string | null;
+  receptor_condicion_iva: number | null;
 }

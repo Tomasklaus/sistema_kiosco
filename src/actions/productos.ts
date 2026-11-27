@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { nuevoIdOperacion } from "@/lib/utils";
 import {
   normalizarEmoji, normalizarNombreProducto, normalizarUnidadVenta, redondearDinero, redondearStock,
   toUI, validarProducto,
@@ -40,7 +41,21 @@ export type ContextoStock = {
    * caja física; `mercadopago` (transferencia / MP) la deja intacta.
    */
   metodo_pago?: MetodoPagoEgreso;
+  /**
+   * Stock que el usuario VIO al editar. Con este dato se aplica la diferencia
+   * (`stock nuevo − stock anterior`) sobre el stock real de la base, en lugar
+   * de pisarlo con un valor absoluto que pudo quedar viejo (ventas en el medio).
+   */
+  stock_anterior?: number;
+  /** Id del guardado (ver `nuevoIdOperacion`): un reintento no suma dos veces. */
+  operacion_id?: string;
 };
+
+/** ¿La base todavía no tiene la RPC `ajustar_stock_producto` (migración 0015)? */
+function faltaRpcStock(error: { code?: string; message: string }): boolean {
+  return error.code === "PGRST202" || error.code === "42883"
+    || /could not find the function|ajustar_stock_producto.*does not exist/i.test(error.message);
+}
 
 export async function listarProductos(): Promise<ProductoUI[]> {
   const supabase = await createClient();
@@ -136,6 +151,43 @@ export async function actualizarProducto(
   if (!Object.keys(payload).length) return { ok: false, error: "No hay cambios para guardar" };
 
   const supabase = await createClient();
+
+  // Cambio de stock como DIFERENCIA (migración 0015): se suma/resta sobre el
+  // stock real con bloqueo de fila, en la misma transacción que el contexto de
+  // la bitácora, y es idempotente por `operacion_id`.
+  const stockAnterior = contexto?.stock_anterior;
+  if ("stock" in payload && typeof stockAnterior === "number" && Number.isFinite(stockAnterior)) {
+    const delta = redondearStock((payload.stock ?? 0) - redondearStock(stockAnterior));
+    const { stock: _descartado, ...resto } = payload;
+    void _descartado;
+
+    if (Object.keys(resto).length) {
+      const { error } = await supabase.from("productos")
+        .update({ ...resto, updated_at: new Date().toISOString() }).eq("id", id);
+      if (error) return { ok: false, error: mensajeErrorProducto(error) };
+    }
+
+    if (delta !== 0) {
+      const { error } = await supabase.rpc("ajustar_stock_producto", {
+        p_producto: id,
+        p_cantidad: delta,
+        p_operacion: contexto?.operacion_id || nuevoIdOperacion(),
+        p_motivo: contexto?.motivo ?? null,
+        p_detalle: contexto?.detalle ?? null,
+        p_afecta_caja: contexto?.afecta_caja ?? null,
+        p_referencia: contexto?.referencia ?? null,
+        p_metodo_pago: contexto?.metodo_pago ?? null,
+      });
+      if (error) {
+        if (!faltaRpcStock(error)) return { ok: false, error: error.message };
+        // Sin la migración 0015: comportamiento anterior (stock absoluto).
+        return actualizarProducto(id, { stock: payload.stock }, { ...contexto, stock_anterior: undefined });
+      }
+    }
+    revalidatePath("/", "layout");
+    return { ok: true };
+  }
+
   // El trigger de la migración 0008 registra el cambio de stock en la bitácora
   // con este motivo (si la migración no está aplicada, el valor se ignora).
   await supabase.rpc("set_bitacora_contexto", {

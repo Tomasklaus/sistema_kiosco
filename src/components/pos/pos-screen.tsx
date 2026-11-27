@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { 
   Banknote, 
@@ -8,11 +9,14 @@ import {
   Camera, 
   CreditCard, 
   Handshake, 
+  Loader2,
   Lock, 
   Minus, 
   Plus, 
   Pencil,
+  Printer,
   Radio, 
+  ReceiptText,
   Scale,
   Search, 
   Trash2,
@@ -21,18 +25,28 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { registrarVenta } from "@/actions/ventas";
+import { obtenerComprobanteVenta } from "@/actions/afip";
 import { abrirTurno } from "@/actions/caja";
 import { cantidadItem, useCartItems, useCartStore } from "@/stores/cart-store";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { CameraScanner } from "@/components/barcode/camera-scanner";
 import { ProductoFormModal } from "@/components/inventario/producto-form-modal";
 import { PesoModal } from "@/components/pos/peso-modal";
+import { TicketFiscalModal } from "@/components/facturacion/ticket-fiscal-modal";
 import { beepError, beepOk, buscarPorCodigo, normalizarCodigo } from "@/lib/barcode";
+import { limpiarDigitos, validarCuit } from "@/lib/afip/fiscal";
 import { esPesable } from "@/lib/producto-ui";
 import { textoDetalleLinea, textoStock } from "@/lib/pesables";
 import { cn, formatARS, formatCantidad, parseNumeroPositivo } from "@/lib/utils";
 import type { MetodosPagoNegocio } from "@/actions/configuracion";
-import type { MetodoPago, ProductoUI } from "@/types";
+import type {
+  AfipConfigPublic,
+  CondicionIvaReceptorAfip,
+  DocTipoAfip,
+  MetodoPago,
+  ProductoUI,
+  TicketFiscalData,
+} from "@/types";
 
 const PAGOS: { id: MetodoPago; key: string; label: string; icon: typeof Banknote }[] = [
   { id: "efectivo", key: "F2", label: "Efectivo", icon: Banknote },
@@ -55,6 +69,8 @@ export function PosScreen({
   clientes,
   puedeEditar = false,
   metodosActivos = { efectivo: true, mercadopago: true, tarjeta: true, cuenta_corriente: true },
+  afipConfig = null,
+  nombreNegocio = "Mi Kiosco",
 }: {
   productos: ProductoUI[];
   categorias?: { id: string; nombre: string }[];
@@ -64,6 +80,10 @@ export function PosScreen({
   puedeEditar?: boolean;
   /** Métodos de cobro habilitados para este kiosco desde Configuración. */
   metodosActivos?: MetodosPagoNegocio;
+  /** Configuración pública de Facturación Electrónica AFIP/ARCA del comercio. */
+  afipConfig?: AfipConfigPublic | null;
+  /** Nombre del comercio para el Ticket X cuando aún no se cargó AFIP. */
+  nombreNegocio?: string;
 }) {
   const router = useRouter();
   const [pending, startT] = useTransition();
@@ -96,6 +116,17 @@ export function PosScreen({
 
   // Producto pesable que se está pesando (modal de kg/gramos)
   const [pesando, setPesando] = useState<{ producto: ProductoUI; kg: number | null } | null>(null);
+
+  // Facturación electrónica AFIP/ARCA en el checkout
+  const [emitirFactura, setEmitirFactura] = useState<boolean>(Boolean(afipConfig?.enabled));
+  // Comprobante interno (Ticket X) cuando no se emite factura electrónica
+  const [abrirTicketX, setAbrirTicketX] = useState<boolean>(false);
+  const [ultimoTicket, setUltimoTicket] = useState<TicketFiscalData | null>(null);
+  const [receptorTipo, setReceptorTipo] = useState<DocTipoAfip>(99);
+  const [receptorDocNro, setReceptorDocNro] = useState("");
+  const [receptorCondIva, setReceptorCondIva] = useState<CondicionIvaReceptorAfip>(5);
+  const [emitiendoAfip, setEmitiendoAfip] = useState(false);
+  const [ticketModal, setTicketModal] = useState<TicketFiscalData | null>(null);
   
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -156,7 +187,7 @@ export function PosScreen({
     if (prod.stock <= 0) toast.warning(`${prod.nombre} figura sin stock`);
   }, [agregar, productos, router]);
 
-  useBarcodeScanner(onScan, { enabled: turnoAbierto && !camara });
+  useBarcodeScanner(onScan, { enabled: turnoAbierto && !camara && !ticketModal });
 
   const buscarEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter" || !query.trim()) return;
@@ -164,6 +195,25 @@ export function PosScreen({
     const unico = lista.length === 1 ? lista[0] : undefined;
     const prod = porCodigo ?? unico;
     if (prod) { agregar(prod); setUltimo(prod.nombre); setQuery(""); }
+  };
+
+  const tipoComprobantePreview = useMemo(() => {
+    if (!afipConfig) return null;
+    if (afipConfig.condicion_iva === "monotributo") return "Factura C";
+    if (receptorTipo === 80 && (receptorCondIva === 1 || receptorCondIva === 6)) return "Factura A";
+    return "Factura B";
+  }, [afipConfig, receptorTipo, receptorCondIva]);
+
+  const cambiarTipoReceptor = (tipo: DocTipoAfip) => {
+    setReceptorTipo(tipo);
+    if (tipo === 99) {
+      setReceptorDocNro("");
+      setReceptorCondIva(5);
+    } else if (tipo === 96) {
+      setReceptorCondIva(5);
+    } else if (tipo === 80) {
+      setReceptorCondIva(afipConfig?.condicion_iva === "responsable_inscripto" ? 1 : 5);
+    }
   };
 
   const cobrar = useCallback(async () => {
@@ -174,6 +224,23 @@ export function PosScreen({
     if (pago === "efectivo" && recibido && falta) return toast.error("El monto recibido no alcanza");
     if (pago === "cuenta_corriente" && !clienteId) return toast.error("Elegí un cliente para la venta a cuenta");
 
+    const debeEmitirAfip = Boolean(afipConfig?.enabled && emitirFactura);
+    const docDigits = limpiarDigitos(receptorDocNro);
+    if (debeEmitirAfip) {
+      if (receptorTipo === 96 && (docDigits.length < 7 || docDigits.length > 8)) {
+        return toast.error("Ingresá un DNI válido de 7 u 8 dígitos para la factura");
+      }
+      if (receptorTipo === 80 && !validarCuit(docDigits)) {
+        return toast.error("Ingresá un CUIT válido de 11 dígitos para la factura");
+      }
+    }
+
+    const receptorSnapshot = {
+      docTipo: receptorTipo,
+      docNro: receptorTipo === 99 ? "0" : docDigits,
+      condIva: receptorTipo === 99 ? (5 as CondicionIvaReceptorAfip) : receptorCondIva,
+    };
+
     cobrandoRef.current = true;
     setCobrando(true);
     try {
@@ -182,18 +249,124 @@ export function PosScreen({
         producto_id: i.producto.id,
         cantidad: cantidadItem(i),
       }));
+      const itemsSnapshot = items.map((i) => {
+        const cant = cantidadItem(i);
+        return {
+          nombre_producto: i.producto.nombre,
+          cantidad: cant,
+          precio_unitario: i.producto.precio_venta,
+          subtotal: Math.round(i.producto.precio_venta * cant * 100) / 100,
+        };
+      });
+      const recibidoVal = pago === "efectivo" && recibido ? parseNumeroPositivo(recibido) : null;
+      const vueltoVal =
+        pago === "efectivo" && recibidoVal !== null ? Math.max(0, recibidoVal - totalVenta) : null;
+
       const res = await registrarVenta(
         payload,
         pago,
-        pago === "efectivo" && recibido ? parseNumeroPositivo(recibido) : undefined,
+        recibidoVal !== null ? recibidoVal : undefined,
         pago === "cuenta_corriente" ? clienteId : undefined
       );
-      if (!res.ok) return toast.error(res.error ?? "No se pudo registrar la venta");
-      toast.success(`Venta cobrada ${formatARS(totalVenta)}`);
+      if (!res.ok || !res.data) return toast.error(res.error ?? "No se pudo registrar la venta");
+
+      const ventaId = res.data;
+      const ticketLocal: TicketFiscalData = {
+        venta_id: ventaId,
+        created_at: new Date().toISOString(),
+        total: totalVenta,
+        metodo_pago: pago,
+        monto_recibido: recibidoVal,
+        vuelto: vueltoVal,
+        estado_venta: "completada",
+        items: itemsSnapshot,
+        emisor: {
+          nombre_negocio: nombreNegocio,
+          razon_social: afipConfig?.razon_social ?? null,
+          cuit: afipConfig?.cuit ?? null,
+          condicion_iva: afipConfig?.condicion_iva ?? null,
+          domicilio_comercial: afipConfig?.domicilio_comercial ?? null,
+          ingresos_brutos: afipConfig?.ingresos_brutos ?? null,
+          inicio_actividades: afipConfig?.inicio_actividades ?? null,
+          environment: afipConfig?.environment ?? null,
+        },
+        fiscal: {
+          afip_status: "none",
+          tipo_comprobante: null,
+          punto_venta: null,
+          numero_comprobante: null,
+          cae: null,
+          cae_vencimiento: null,
+          qr_data: null,
+          afip_error: null,
+          receptor_doc_tipo: 99,
+          receptor_doc_nro: null,
+          receptor_condicion_iva: 5,
+          afip_emitted_at: null,
+        },
+      };
+      setUltimoTicket(ticketLocal);
+
       clear(); 
       setRecibido(""); 
       setClienteId("");
+      setReceptorTipo(99);
+      setReceptorDocNro("");
+      setReceptorCondIva(5);
       setVistaMobile("catalogo");
+
+      if (debeEmitirAfip) {
+        setEmitiendoAfip(true);
+        try {
+          const afipRes = await fetch("/api/afip/emitir", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              venta_id: ventaId,
+              receptor_doc_tipo: receptorSnapshot.docTipo,
+              receptor_doc_nro: receptorSnapshot.docNro,
+              receptor_condicion_iva: receptorSnapshot.condIva,
+            }),
+          });
+          const afipJson = await afipRes.json();
+          const ticket = (await obtenerComprobanteVenta(ventaId)) ?? ticketLocal;
+          setUltimoTicket(ticket);
+
+          if (afipRes.ok && afipJson.ok) {
+            toast.success(`Venta ${formatARS(totalVenta)} · CAE ${afipJson.cae}`);
+          } else {
+            toast.error(
+              `Venta cobrada (${formatARS(totalVenta)}), pero AFIP falló: ${afipJson.error ?? "error al autorizar"}`,
+            );
+          }
+
+          setTicketModal(ticket);
+        } catch (afipNetErr) {
+          toast.error(
+            `Venta cobrada (${formatARS(totalVenta)}), pero falló la conexión con AFIP: ${afipNetErr instanceof Error ? afipNetErr.message : "error de red"}`,
+          );
+          const ticket = (await obtenerComprobanteVenta(ventaId)) ?? ticketLocal;
+          setUltimoTicket(ticket);
+          setTicketModal(ticket);
+        } finally {
+          setEmitiendoAfip(false);
+        }
+      } else if (abrirTicketX) {
+        toast.success(`Venta cobrada ${formatARS(totalVenta)}`);
+        const ticket = (await obtenerComprobanteVenta(ventaId)) ?? ticketLocal;
+        setUltimoTicket(ticket);
+        setTicketModal(ticket);
+      } else {
+        toast.success(`Venta cobrada ${formatARS(totalVenta)}`, {
+          action: {
+            label: "Ver Ticket X",
+            onClick: () => {
+              void obtenerComprobanteVenta(ventaId).then((t) => setTicketModal(t ?? ticketLocal));
+            },
+          },
+        });
+      }
+
       router.refresh();
     } catch (e) {
       // Sin esto, un error de red dejaba la venta "en curso" para siempre.
@@ -202,7 +375,23 @@ export function PosScreen({
       cobrandoRef.current = false;
       setCobrando(false);
     }
-  }, [items, pago, recibido, falta, clienteId, totalVenta, clear, router]);
+  }, [
+    items,
+    pago,
+    recibido,
+    falta,
+    clienteId,
+    totalVenta,
+    clear,
+    router,
+    afipConfig,
+    emitirFactura,
+    abrirTicketX,
+    nombreNegocio,
+    receptorTipo,
+    receptorDocNro,
+    receptorCondIva,
+  ]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -213,16 +402,16 @@ export function PosScreen({
         e.preventDefault();
         setPago(targetMetodo);
       }
-      // Si ya se está cobrando (o el foco está en un input), F9 no hace nada.
+      // Si ya se está cobrando (o hay modal abierto), F9 no hace nada.
       if (e.key === "F9") {
         e.preventDefault();
-        if (cobrandoRef.current || !turnoAbierto) return;
+        if (cobrandoRef.current || !turnoAbierto || ticketModal) return;
         void cobrar();
       }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [cobrar, turnoAbierto, pagosDisponibles]);
+  }, [cobrar, turnoAbierto, pagosDisponibles, ticketModal]);
 
 
   if (!turnoAbierto) {
@@ -422,16 +611,28 @@ export function PosScreen({
         )}>
           {/* El ticket */}
           <div className="panel flex min-h-0 flex-1 flex-col p-3 sm:p-4">
-            <div className="mb-2.5 flex items-center justify-between">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Receipt className="size-4 text-emerald-400" />
                 <h2 className="font-semibold text-sm">El Ticket ({cantidadItems})</h2>
               </div>
-              {items.length > 0 && (
-                <button onClick={clear} className="text-slate-400 hover:text-red-400 text-xs flex items-center gap-1 transition">
-                  <Trash2 className="size-3.5" /> Vaciar
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {ultimoTicket && (
+                  <button
+                    type="button"
+                    onClick={() => setTicketModal(ultimoTicket)}
+                    title="Ver o imprimir comprobante de la última venta"
+                    className="rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20 flex items-center gap-1 transition"
+                  >
+                    <Printer className="size-3" /> Último Ticket
+                  </button>
+                )}
+                {items.length > 0 && (
+                  <button onClick={clear} className="text-slate-400 hover:text-red-400 text-xs flex items-center gap-1 transition">
+                    <Trash2 className="size-3.5" /> Vaciar
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="ticket scroll-thin min-h-[140px] flex-1 overflow-y-auto px-3 pb-5 pt-3">
@@ -531,14 +732,138 @@ export function PosScreen({
               </div>
             )}
 
+            {/* Facturación Electrónica AFIP / ARCA */}
+            {afipConfig?.enabled ? (
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 space-y-2">
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <ReceiptText className="size-4 text-emerald-400" />
+                    Emitir Factura Electrónica
+                  </span>
+                  <span className="flex items-center gap-2">
+                    {emitirFactura && tipoComprobantePreview && (
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                        {tipoComprobantePreview}
+                        {afipConfig.environment === "homologacion" ? " · TEST" : ""}
+                      </span>
+                    )}
+                    <input
+                      type="checkbox"
+                      checked={emitirFactura}
+                      onChange={(e) => setEmitirFactura(e.target.checked)}
+                      className="size-4 accent-emerald-500 cursor-pointer"
+                    />
+                  </span>
+                </label>
+
+                {emitirFactura && (
+                  <div className="space-y-2 pt-1 border-t border-white/5">
+                    <div className="grid grid-cols-3 gap-1 rounded-lg bg-black/40 p-1">
+                      {([
+                        { id: 99, label: "Cons. Final" },
+                        { id: 96, label: "DNI" },
+                        { id: 80, label: "CUIT" },
+                      ] as const).map((op) => (
+                        <button
+                          key={op.id}
+                          type="button"
+                          onClick={() => cambiarTipoReceptor(op.id)}
+                          className={cn(
+                            "rounded-md py-1 text-[10px] font-semibold transition",
+                            receptorTipo === op.id
+                              ? "bg-emerald-500 text-slate-950"
+                              : "text-slate-400 hover:text-white",
+                          )}
+                        >
+                          {op.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {receptorTipo !== 99 && (
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={receptorDocNro}
+                          onChange={(e) => setReceptorDocNro(e.target.value.replace(/\D/g, ""))}
+                          maxLength={receptorTipo === 80 ? 11 : 8}
+                          placeholder={receptorTipo === 80 ? "CUIT (11 dígitos)" : "DNI del cliente"}
+                          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-emerald-400"
+                        />
+                        {afipConfig.condicion_iva === "responsable_inscripto" && receptorTipo === 80 && (
+                          <select
+                            value={receptorCondIva}
+                            onChange={(e) =>
+                              setReceptorCondIva(Number(e.target.value) as CondicionIvaReceptorAfip)
+                            }
+                            className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-[11px] text-white outline-none focus:border-emerald-400"
+                          >
+                            <option value={1}>Resp. Inscr. (Fact. A)</option>
+                            <option value={6}>Monotrib. (Fact. A)</option>
+                            <option value={4}>Exento (Fact. B)</option>
+                          </select>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!emitirFactura && (
+                  <label className="flex cursor-pointer items-center justify-between gap-2 pt-1 border-t border-white/5 text-xs text-slate-300">
+                    <span className="flex items-center gap-1.5">
+                      <Printer className="size-3.5 text-sky-300" />
+                      Abrir Ticket X (comprobante interno) al cobrar
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={abrirTicketX}
+                      onChange={(e) => setAbrirTicketX(e.target.checked)}
+                      className="size-4 accent-emerald-500 cursor-pointer"
+                    />
+                  </label>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 space-y-1.5">
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <Printer className="size-3.5 text-emerald-400" />
+                    Abrir Ticket X (comprobante interno) al cobrar
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={abrirTicketX}
+                    onChange={(e) => setAbrirTicketX(e.target.checked)}
+                    className="size-4 accent-emerald-500 cursor-pointer"
+                  />
+                </label>
+                {puedeEditar && (
+                  <div className="flex items-center justify-between border-t border-white/5 pt-1 text-[10px] text-slate-400">
+                    <span className="flex items-center gap-1">
+                      <ReceiptText className="size-3" /> Facturación AFIP / ARCA opcional
+                    </span>
+                    <Link href="/configuracion?tab=facturacion" className="font-semibold text-emerald-400 hover:underline">
+                      Configurar
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+
             <button 
               type="button"
               onClick={() => void cobrar()} 
-              disabled={cobrando}
-              aria-busy={cobrando}
-              className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-extrabold text-slate-950 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 text-sm shadow-lg shadow-emerald-500/20"
+              disabled={cobrando || emitiendoAfip}
+              aria-busy={cobrando || emitiendoAfip}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-extrabold text-slate-950 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 text-sm shadow-lg shadow-emerald-500/20"
             >
-              {cobrando ? "Procesando venta..." : `COBRAR (${formatARS(totalVenta)})`}
+              {(cobrando || emitiendoAfip) && <Loader2 className="size-4 animate-spin" />}
+              {emitiendoAfip
+                ? "Emitiendo en AFIP..."
+                : cobrando
+                  ? "Procesando venta..."
+                  : `COBRAR (${formatARS(totalVenta)})`}
             </button>
           </div>
         </aside>
@@ -552,6 +877,17 @@ export function PosScreen({
           cantidadInicial={pesando.kg}
           onConfirm={confirmarPeso}
           onClose={() => setPesando(null)}
+        />
+      )}
+
+      {ticketModal && (
+        <TicketFiscalModal
+          ticket={ticketModal}
+          onClose={() => setTicketModal(null)}
+          onRetrySuccess={(updated) => {
+            setTicketModal(updated);
+            router.refresh();
+          }}
         />
       )}
 

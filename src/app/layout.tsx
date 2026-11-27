@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Kiosco POS - Punto de venta e inventario",
+  title: "Mi Kiosko Stock - Punto de venta e inventario",
   description: "POS ultrarrápido, inventario, caja y cuenta corriente para kioscos y minimarkets.",
 };
 

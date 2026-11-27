@@ -1,7 +1,7 @@
 import { AuthScreen } from "@/components/auth/auth-screen";
 
 export const metadata = {
-  title: "Registrarse | Kiosco POS",
+  title: "Registrarse | Mi Kiosko Stock",
   description: "Creá tu cuenta de comercio o unite a un equipo con un código de invitación.",
 };
 

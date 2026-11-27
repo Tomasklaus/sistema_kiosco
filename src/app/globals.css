@@ -35,3 +35,10 @@ body {
 
 @keyframes pop { 0% { transform: scale(.94); } 100% { transform: scale(1); } }
 .pop { animation: pop .18s ease-out; }
+
+@media print {
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+}

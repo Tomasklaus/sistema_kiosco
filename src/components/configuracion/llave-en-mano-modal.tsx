@@ -14,7 +14,7 @@ const WHATSAPP_LLAVE_EN_MANO =
   process.env.NEXT_PUBLIC_WHATSAPP_COMERCIAL || "5492664000000";
 
 const MENSAJE_WHATSAPP =
-  "¡Hola! Quiero contratar el Servicio \"Llave en Mano\" del Kiosco POS (carga de catálogo, lector y capacitación). ¿Me pasan los pasos?";
+  "¡Hola! Quiero contratar el Servicio \"Llave en Mano\" de Mi Kiosko Stock (carga de catálogo, lector y capacitación). ¿Me pasan los pasos?";
 
 /** Pago único promocional del servicio asistido (ARS). */
 export const PRECIO_LLAVE_EN_MANO = 40000;

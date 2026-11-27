@@ -1,0 +1,273 @@
+"use server";
+
+import { createClient } from "@/lib/supabase/server";
+import {
+  AFIP_CONFIG_PUBLIC_COLUMNS,
+  aConfigPublica,
+  esErrorMigracionPendiente,
+  obtenerAfipConfigPrivada,
+  obtenerContextoAfip,
+} from "@/lib/afip/client";
+import type {
+  AfipConfigPublic,
+  AfipStatus,
+  MetodoPago,
+  TicketFiscalData,
+  VentaHistorialRow,
+} from "@/types";
+
+export type RangoVentasId = "hoy" | "ayer" | "7d" | "mes";
+
+const AR_OFFSET_MS = 3 * 3600_000;
+
+function limitesFechaAR(rango: RangoVentasId): { desde: Date; hasta: Date } {
+  const ahoraAR = new Date(Date.now() - AR_OFFSET_MS);
+  const inicioHoyUTC =
+    Date.UTC(ahoraAR.getUTCFullYear(), ahoraAR.getUTCMonth(), ahoraAR.getUTCDate()) + AR_OFFSET_MS;
+  const dia = 86400_000;
+  switch (rango) {
+    case "hoy":
+      return { desde: new Date(inicioHoyUTC), hasta: new Date(inicioHoyUTC + dia) };
+    case "ayer":
+      return { desde: new Date(inicioHoyUTC - dia), hasta: new Date(inicioHoyUTC) };
+    case "7d":
+      return { desde: new Date(inicioHoyUTC - 6 * dia), hasta: new Date(inicioHoyUTC + dia) };
+    case "mes": {
+      const ini = Date.UTC(ahoraAR.getUTCFullYear(), ahoraAR.getUTCMonth(), 1) + AR_OFFSET_MS;
+      return { desde: new Date(ini), hasta: new Date(inicioHoyUTC + dia) };
+    }
+  }
+}
+
+/**
+ * Devuelve la configuración fiscal pública del comercio actual (nunca expone certificados).
+ * Tolerante si aún no se aplicó la migración 0014 o falta SUPABASE_SERVICE_ROLE_KEY.
+ */
+export async function obtenerConfigAfipPublica(): Promise<AfipConfigPublic | null> {
+  const ctx = await obtenerContextoAfip();
+  if (!ctx) return null;
+
+  try {
+    const { row, migrado } = await obtenerAfipConfigPrivada(ctx.tenantId);
+    if (!migrado) return null;
+    return aConfigPublica(row);
+  } catch {
+    // Fallback con RLS de solo lectura sobre columnas públicas
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("afip_configs")
+      .select(AFIP_CONFIG_PUBLIC_COLUMNS)
+      .eq("tenant_id", ctx.tenantId)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    const raw = data as unknown as Omit<AfipConfigPublic, "has_cert" | "has_key">;
+    return {
+      ...raw,
+      has_cert: false,
+      has_key: false,
+    };
+  }
+}
+
+/**
+ * Obtiene toda la información necesaria para mostrar o imprimir el ticket / factura
+ * (formato térmico 80mm o PDF A4) de una venta del comercio actual.
+ */
+export async function obtenerComprobanteVenta(
+  ventaId: string,
+): Promise<TicketFiscalData | null> {
+  const ctx = await obtenerContextoAfip();
+  if (!ctx || !ventaId) return null;
+
+  const supabase = await createClient();
+
+  const [ventaRes, itemsRes, afipConfig] = await Promise.all([
+    supabase
+      .from("ventas")
+      .select(
+        "id, created_at, total, metodo_pago, monto_recibido, vuelto, estado, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, cae_vencimiento, qr_data, afip_error, receptor_doc_tipo, receptor_doc_nro, receptor_condicion_iva, afip_emitted_at",
+      )
+      .eq("id", ventaId)
+      .eq("tenant_id", ctx.tenantId)
+      .maybeSingle(),
+    supabase
+      .from("venta_items")
+      .select("nombre_producto, cantidad, precio_unitario, subtotal")
+      .eq("venta_id", ventaId)
+      .order("nombre_producto"),
+    obtenerConfigAfipPublica(),
+  ]);
+
+  let v = ventaRes.data as Record<string, unknown> | null;
+  if (ventaRes.error && esErrorMigracionPendiente(ventaRes.error)) {
+    const fallback = await supabase
+      .from("ventas")
+      .select("id, created_at, total, metodo_pago, monto_recibido, vuelto, estado")
+      .eq("id", ventaId)
+      .eq("tenant_id", ctx.tenantId)
+      .maybeSingle();
+    v = fallback.data as Record<string, unknown> | null;
+  }
+
+  if (!v) return null;
+
+  const items = ((itemsRes.data ?? []) as Array<Record<string, unknown>>).map((it) => ({
+    nombre_producto: String(it.nombre_producto ?? "Producto"),
+    cantidad: Number(it.cantidad ?? 1),
+    precio_unitario: Number(it.precio_unitario ?? 0),
+    subtotal: Number(it.subtotal ?? 0),
+  }));
+
+  return {
+    venta_id: String(v.id),
+    created_at: String(v.created_at),
+    total: Number(v.total ?? 0),
+    metodo_pago: v.metodo_pago as MetodoPago,
+    monto_recibido: v.monto_recibido !== null && v.monto_recibido !== undefined ? Number(v.monto_recibido) : null,
+    vuelto: v.vuelto !== null && v.vuelto !== undefined ? Number(v.vuelto) : null,
+    estado_venta: (v.estado as "completada" | "anulada") ?? "completada",
+    items,
+    emisor: {
+      nombre_negocio: ctx.negocioNombre,
+      razon_social: afipConfig?.razon_social ?? null,
+      cuit: afipConfig?.cuit ?? null,
+      condicion_iva: afipConfig?.condicion_iva ?? null,
+      domicilio_comercial: afipConfig?.domicilio_comercial ?? null,
+      ingresos_brutos: afipConfig?.ingresos_brutos ?? null,
+      inicio_actividades: afipConfig?.inicio_actividades ?? null,
+      environment: afipConfig?.environment ?? null,
+    },
+    fiscal: {
+      afip_status: ((v.afip_status as AfipStatus | undefined) ?? "none") as AfipStatus,
+      tipo_comprobante: v.tipo_comprobante != null ? Number(v.tipo_comprobante) : null,
+      punto_venta: v.punto_venta != null ? Number(v.punto_venta) : null,
+      numero_comprobante: v.numero_comprobante != null ? Number(v.numero_comprobante) : null,
+      cae: (v.cae as string | null | undefined) ?? null,
+      cae_vencimiento: (v.cae_vencimiento as string | null | undefined) ?? null,
+      qr_data: (v.qr_data as string | null | undefined) ?? null,
+      afip_error: (v.afip_error as string | null | undefined) ?? null,
+      receptor_doc_tipo: v.receptor_doc_tipo != null ? Number(v.receptor_doc_tipo) : null,
+      receptor_doc_nro: (v.receptor_doc_nro as string | null | undefined) ?? null,
+      receptor_condicion_iva: v.receptor_condicion_iva != null ? Number(v.receptor_condicion_iva) : null,
+      afip_emitted_at: (v.afip_emitted_at as string | null | undefined) ?? null,
+    },
+  };
+}
+
+/**
+ * Lista el historial de ventas del comercio con su estado fiscal AFIP/ARCA.
+ */
+export async function listarHistorialVentas(rango: RangoVentasId = "hoy"): Promise<{
+  ventas: VentaHistorialRow[];
+  afipHabilitado: boolean;
+  migrado: boolean;
+  error?: string;
+}> {
+  const ctx = await obtenerContextoAfip();
+  if (!ctx) {
+    return { ventas: [], afipHabilitado: false, migrado: true, error: "No autenticado" };
+  }
+
+  const supabase = await createClient();
+  const { desde, hasta } = limitesFechaAR(rango);
+
+  const [ventasRes, perfilesRes, afipConfig] = await Promise.all([
+    supabase
+      .from("ventas")
+      .select(
+        "id, created_at, total, metodo_pago, estado, usuario_id, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, cae_vencimiento, qr_data, afip_error, receptor_doc_tipo, receptor_doc_nro, receptor_condicion_iva, clientes(nombre), venta_items(nombre_producto, cantidad)",
+      )
+      .eq("tenant_id", ctx.tenantId)
+      .gte("created_at", desde.toISOString())
+      .lt("created_at", hasta.toISOString())
+      .order("created_at", { ascending: false })
+      .limit(300),
+    supabase.from("profiles").select("id, nombre").eq("tenant_id", ctx.tenantId),
+    obtenerConfigAfipPublica(),
+  ]);
+
+  let filasRaw = ventasRes.data as Array<Record<string, unknown>> | null;
+  let migrado = true;
+
+  if (ventasRes.error) {
+    if (esErrorMigracionPendiente(ventasRes.error)) {
+      migrado = false;
+      const fallback = await supabase
+        .from("ventas")
+        .select(
+          "id, created_at, total, metodo_pago, estado, usuario_id, clientes(nombre), venta_items(nombre_producto, cantidad)",
+        )
+        .eq("tenant_id", ctx.tenantId)
+        .gte("created_at", desde.toISOString())
+        .lt("created_at", hasta.toISOString())
+        .order("created_at", { ascending: false })
+        .limit(300);
+      if (fallback.error) {
+        return {
+          ventas: [],
+          afipHabilitado: false,
+          migrado: false,
+          error: fallback.error.message,
+        };
+      }
+      filasRaw = (fallback.data ?? []) as Array<Record<string, unknown>>;
+    } else {
+      return {
+        ventas: [],
+        afipHabilitado: Boolean(afipConfig?.enabled),
+        migrado: true,
+        error: ventasRes.error.message,
+      };
+    }
+  }
+
+  const nombres = new Map(
+    ((perfilesRes.data ?? []) as Array<{ id: string; nombre: string | null }>).map((p) => [
+      p.id,
+      p.nombre || "Usuario",
+    ]),
+  );
+
+  const ventas: VentaHistorialRow[] = ((filasRaw ?? []) as Array<Record<string, unknown>>).map(
+    (v) => {
+      const cli = v.clientes as { nombre?: string } | null;
+      const items = (v.venta_items as Array<{ nombre_producto: string; cantidad: number }> | null) ?? [];
+      const resumen = items
+        .slice(0, 3)
+        .map((it) => `${it.nombre_producto} ×${Number(it.cantidad)}`)
+        .join(", ");
+      const extra = items.length > 3 ? ` (+${items.length - 3})` : "";
+
+      return {
+        id: String(v.id),
+        created_at: String(v.created_at),
+        total: Number(v.total ?? 0),
+        metodo_pago: v.metodo_pago as MetodoPago,
+        estado: (v.estado as "completada" | "anulada") ?? "completada",
+        usuario: nombres.get(String(v.usuario_id)) ?? "Usuario",
+        cliente: cli?.nombre ?? null,
+        items_resumen: items.length ? `${resumen}${extra}` : "Sin detalle",
+        cantidad_items: items.length,
+        afip_status: ((v.afip_status as AfipStatus | undefined) ?? "none") as AfipStatus,
+        tipo_comprobante: v.tipo_comprobante != null ? Number(v.tipo_comprobante) : null,
+        punto_venta: v.punto_venta != null ? Number(v.punto_venta) : null,
+        numero_comprobante: v.numero_comprobante != null ? Number(v.numero_comprobante) : null,
+        cae: (v.cae as string | null | undefined) ?? null,
+        cae_vencimiento: (v.cae_vencimiento as string | null | undefined) ?? null,
+        qr_data: (v.qr_data as string | null | undefined) ?? null,
+        afip_error: (v.afip_error as string | null | undefined) ?? null,
+        receptor_doc_tipo: v.receptor_doc_tipo != null ? Number(v.receptor_doc_tipo) : null,
+        receptor_doc_nro: (v.receptor_doc_nro as string | null | undefined) ?? null,
+        receptor_condicion_iva:
+          v.receptor_condicion_iva != null ? Number(v.receptor_condicion_iva) : null,
+      };
+    },
+  );
+
+  return {
+    ventas,
+    afipHabilitado: Boolean(afipConfig?.enabled),
+    migrado,
+  };
+}

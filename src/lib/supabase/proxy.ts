@@ -29,6 +29,9 @@ export async function updateSession(request: NextRequest) {
   const isPublic = PUBLIC_ROUTES.some((r) => request.nextUrl.pathname.startsWith(r));
 
   if (!user && !isPublic) {
+    if (request.nextUrl.pathname.startsWith("/api/")) {
+      return NextResponse.json({ ok: false, error: "No autenticado" }, { status: 401 });
+    }
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);

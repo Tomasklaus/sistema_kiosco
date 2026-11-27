@@ -25,6 +25,7 @@ import {
   ScanBarcode,
   GraduationCap,
   Headset,
+  ReceiptText,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -40,7 +41,9 @@ import {
 import { confirmarSuscripcionPayPal } from "@/actions/paypal-confirm";
 import { METODOS_PAGO_DEFAULT } from "@/lib/suscripcion";
 import { LlaveEnManoModal } from "@/components/configuracion/llave-en-mano-modal";
+import { AfipConfigPanel } from "@/components/configuracion/afip-config-panel";
 import { formatARS } from "@/lib/utils";
+import type { AfipConfigPublic } from "@/types";
 
 // ── Precios de lanzamiento (Plan Pioneros) ───────────────────────────────────
 const PRECIO_REGULAR_ARS = 30000;
@@ -140,14 +143,19 @@ const LLAVE_EN_MANO: {
 export function ConfiguracionScreen({ 
   negocio, 
   suscripcion, 
-  usuario 
+  usuario,
+  afipConfig = null,
 }: { 
   negocio: NegocioConfig; 
   suscripcion: SuscripcionInfo; 
-  usuario: { id: string; email: string; rol: string }; 
+  usuario: { id: string; email: string; rol: string };
+  afipConfig?: AfipConfigPublic | null;
 }) {
   const searchParams = useSearchParams();
-  const [tab, setTab] = useState<"suscripcion" | "metodos_pago" | "negocio">("suscripcion");
+  const initialTab = searchParams.get("tab") === "facturacion" ? "facturacion" : "suscripcion";
+  const [tab, setTab] = useState<"suscripcion" | "metodos_pago" | "negocio" | "facturacion">(
+    initialTab,
+  );
   const [pending, startTransition] = useTransition();
 
   // Estados de carga para suscripciones
@@ -317,7 +325,7 @@ export function ConfiguracionScreen({
       </div>
 
       {/* Navegación por pestañas */}
-      <div className="flex border-b border-white/10 gap-2">
+      <div className="flex border-b border-white/10 gap-2 overflow-x-auto whitespace-nowrap">
         <button
           onClick={() => setTab("suscripcion")}
           className={`flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
@@ -350,6 +358,17 @@ export function ConfiguracionScreen({
         >
           <Building2 className="size-4" />
           Datos del Kiosco
+        </button>
+        <button
+          onClick={() => setTab("facturacion")}
+          className={`flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
+            tab === "facturacion"
+              ? "border-emerald-400 text-emerald-400"
+              : "border-transparent text-slate-400 hover:text-white"
+          }`}
+        >
+          <ReceiptText className="size-4" />
+          Facturación AFIP
         </button>
       </div>
 
@@ -694,6 +713,11 @@ export function ConfiguracionScreen({
             </button>
           </div>
         </div>
+      )}
+
+      {/* TAB 4: FACTURACIÓN ELECTRÓNICA AFIP / ARCA */}
+      {tab === "facturacion" && (
+        <AfipConfigPanel initialConfig={afipConfig} nombreNegocio={negocio.nombre} />
       )}
 
       {/* Modal de contratación del servicio "Llave en Mano" */}

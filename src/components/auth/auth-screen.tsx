@@ -191,7 +191,7 @@ export function AuthScreen({
           </div>
           <div>
             <div className="flex items-center justify-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight text-white">Kiosco POS</h1>
+              <h1 className="text-2xl font-bold tracking-tight text-white">Mi Kiosko Stock</h1>
               <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-400 border border-emerald-500/30">
                 v2.0
               </span>
@@ -640,7 +640,7 @@ export function AuthScreen({
           <div className="text-center">
             <a
               href={`https://wa.me/${whatsappNum}?text=${encodeURIComponent(
-                "Hola, necesito ayuda con el acceso a Kiosco POS"
+                "Hola, necesito ayuda con el acceso a Mi Kiosko Stock"
               )}`}
               target="_blank"
               rel="noopener noreferrer"

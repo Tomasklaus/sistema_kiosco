@@ -292,7 +292,7 @@ export async function iniciarSuscripcionMercadoPago(): Promise<ActionResult<{ ur
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          reason: `Suscripción Mensual Kiosco POS (Plan Pioneros) — ${ctx.negocioNombre}`,
+          reason: `Suscripción Mensual Mi Kiosko Stock (Plan Pioneros) — ${ctx.negocioNombre}`,
           external_reference: externalRef,
           payer_email: ctx.email,
           auto_recurring: {
@@ -402,7 +402,7 @@ export async function iniciarSuscripcionPayPal(): Promise<ActionResult<{ url: st
           plan_id: planId,
           custom_id: customId,
           application_context: {
-            brand_name: "Kiosco POS",
+            brand_name: "Mi Kiosko Stock",
             locale: "es-AR",
             shipping_preference: "NO_SHIPPING",
             user_action: "SUBSCRIBE_NOW",
@@ -449,7 +449,7 @@ export async function iniciarSuscripcionPayPal(): Promise<ActionResult<{ url: st
           purchase_units: [
             {
               custom_id: customId,
-              description: `Suscripción Mensual Kiosco POS (Plan Pioneros) — ${ctx.negocioNombre}`,
+              description: `Suscripción Mensual Mi Kiosko Stock (Plan Pioneros) — ${ctx.negocioNombre}`,
               amount: {
                 currency_code: "USD",
                 value: PRECIO_PLAN_PIONERO_USD.toFixed(2),
@@ -457,7 +457,7 @@ export async function iniciarSuscripcionPayPal(): Promise<ActionResult<{ url: st
             },
           ],
           application_context: {
-            brand_name: "Kiosco POS",
+            brand_name: "Mi Kiosko Stock",
             shipping_preference: "NO_SHIPPING",
             user_action: "PAY_NOW",
             return_url: `${baseUrl}/configuracion?pago=paypal_exito`,
@@ -525,7 +525,7 @@ export async function iniciarPagoLlaveEnMano(
             items: [
               {
                 id: "llave_en_mano",
-                title: `Servicio Llave en Mano — Kiosco POS (${ctx.negocioNombre})`,
+                title: `Servicio Llave en Mano — Mi Kiosko Stock (${ctx.negocioNombre})`,
                 description:
                   "Carga inicial de catálogo, configuración de lector de barras y capacitación en vivo.",
                 quantity: 1,
@@ -587,7 +587,7 @@ export async function iniciarPagoLlaveEnMano(
           purchase_units: [
             {
               custom_id: externalRef,
-              description: `Servicio Llave en Mano — Kiosco POS (${ctx.negocioNombre})`,
+              description: `Servicio Llave en Mano — Mi Kiosko Stock (${ctx.negocioNombre})`,
               amount: {
                 currency_code: "USD",
                 value: PRECIO_LLAVE_EN_MANO_USD.toFixed(2),
@@ -595,7 +595,7 @@ export async function iniciarPagoLlaveEnMano(
             },
           ],
           application_context: {
-            brand_name: "Kiosco POS",
+            brand_name: "Mi Kiosko Stock",
             shipping_preference: "NO_SHIPPING",
             user_action: "PAY_NOW",
             return_url: `${baseUrl}/configuracion?pago=llave_exito`,

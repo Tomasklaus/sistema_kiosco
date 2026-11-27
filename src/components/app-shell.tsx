@@ -9,6 +9,7 @@ import {
   Boxes,
   FileText,
   Landmark,
+  ReceiptText,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
@@ -31,6 +32,7 @@ const todosLosLinks = [
   { href: "/inventario", label: "Inventario", icon: Boxes },
   { href: "/caja", label: "Caja", icon: Landmark },
   { href: "/clientes", label: "Clientes", icon: Users },
+  { href: "/ventas", label: "Historial / AFIP", icon: ReceiptText },
   { href: "/reportes", label: "Reportes", icon: FileText },
   { href: "/equipo", label: "Mi Equipo", icon: Users },
   { href: "/configuracion", label: "Configuración", icon: Settings },
@@ -41,6 +43,7 @@ const titles: Record<string, string> = {
   "/inventario": "Inventario",
   "/caja": "Caja",
   "/clientes": "Clientes",
+  "/ventas": "Historial de Ventas y Facturación",
   "/reportes": "Reportes",
   "/configuracion": "Configuración del Sistema",
   "/equipo": "Gestión de Equipo",
@@ -111,7 +114,7 @@ export function AppShell({
               <span className="text-base font-bold text-white block leading-tight truncate max-w-[130px]">
                 {nombreNegocio}
               </span>
-              <span className="text-[10px] text-slate-400 font-normal">Kiosco POS</span>
+              <span className="text-[10px] text-slate-400 font-normal">Mi Kiosko Stock</span>
             </div>
           </div>
           {/* Botón cerrar en mobile */}
@@ -173,7 +176,7 @@ export function AppShell({
               <Menu className="size-5" />
             </button>
             <h1 className="text-lg md:text-xl font-bold text-white truncate max-w-[200px] sm:max-w-none">
-              {titles[path] ?? "Kiosco POS"}
+              {titles[path] ?? "Mi Kiosko Stock"}
             </h1>
           </div>
 

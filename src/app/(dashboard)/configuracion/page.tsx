@@ -1,10 +1,14 @@
 import { Suspense } from "react";
 import { obtenerConfiguracion } from "@/actions/configuracion";
+import { obtenerConfigAfipPublica } from "@/actions/afip";
 import { ConfiguracionScreen } from "@/components/configuracion/configuracion-screen";
 import { redirect } from "next/navigation";
 
 export default async function ConfiguracionPage() {
-  const config = await obtenerConfiguracion();
+  const [config, afipConfig] = await Promise.all([
+    obtenerConfiguracion(),
+    obtenerConfigAfipPublica(),
+  ]);
   if (!config) {
     redirect("/login");
   }
@@ -20,6 +24,7 @@ export default async function ConfiguracionPage() {
         negocio={config.negocio}
         suscripcion={config.suscripcion}
         usuario={config.usuario}
+        afipConfig={afipConfig}
       />
     </Suspense>
   );

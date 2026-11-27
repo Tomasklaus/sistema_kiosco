@@ -6,6 +6,7 @@ export const MODULOS_POR_ROL: Record<string, RolUsuario[]> = {
   "/inventario": ["owner", "admin", "cajero"],
   "/caja": ["owner", "admin", "cajero"],
   "/clientes": ["owner", "admin", "cajero"],
+  "/ventas": ["owner", "admin", "cajero"],
   "/reportes": ["owner", "admin"],
   "/equipo": ["owner", "admin"],
   "/configuracion": ["owner", "admin"],

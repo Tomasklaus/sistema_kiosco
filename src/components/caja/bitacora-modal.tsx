@@ -2,17 +2,22 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import {
-  ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, ChevronDown, ClipboardList, Loader2, PackageCheck,
-  RefreshCw, Search, Smartphone, Store, UserRound, X,
+  AlertTriangle, ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, CheckCircle2, ChevronDown,
+  ClipboardList, Clock, Loader2, PackageCheck, Printer, RefreshCw, Search, Smartphone, Store,
+  UserRound, X,
 } from "lucide-react";
+import { toast } from "sonner";
+import { obtenerComprobanteVenta } from "@/actions/afip";
 import { anularVenta, obtenerBitacora } from "@/actions/caja";
+import { TicketFiscalModal } from "@/components/facturacion/ticket-fiscal-modal";
+import { formatearComprobante, infoComprobante } from "@/lib/afip/fiscal";
 import {
   ETIQUETA_MOV, clasesMetodoEgreso, diaAR, esIngresoCaja, esMetodoEfectivo, etiquetaDia, etiquetaMetodoEgreso,
   etiquetaMotivo, fechaHoraAR, soloHoraAR, unidadesEntrada, unidadesSalida,
 } from "@/lib/bitacora";
 import { cn, formatARS, formatCantidad } from "@/lib/utils";
 import type {
-  BitacoraData, IngresoStockRow, ItemMovimiento, MovimientoBitacora, RangoBitacora,
+  BitacoraData, IngresoStockRow, ItemMovimiento, MovimientoBitacora, RangoBitacora, TicketFiscalData,
 } from "@/types";
 
 const RANGOS: { id: RangoBitacora; label: string }[] = [
@@ -68,12 +73,15 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
   const [motivoAnulacion, setMotivoAnulacion] = useState("");
   const [pending, start] = useTransition();
   const [cargando, setCargando] = useState(false);
+  const [ticketModal, setTicketModal] = useState<TicketFiscalData | null>(null);
+  const [abriendoTicketId, setAbriendoTicketId] = useState<string | null>(null);
+  const [reintentandoVentaId, setReintentandoVentaId] = useState<string | null>(null);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !ticketModal) onClose(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, ticketModal]);
 
   const recargar = (nuevoRango: RangoBitacora, nuevoOperador: string) => {
     setCargando(true);
@@ -169,6 +177,39 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
     });
   };
 
+  const abrirTicket = async (ventaId: string) => {
+    setAbriendoTicketId(ventaId);
+    try {
+      const t = await obtenerComprobanteVenta(ventaId);
+      if (!t) return toast.error("No se pudo cargar el ticket");
+      setTicketModal(t);
+    } finally {
+      setAbriendoTicketId(null);
+    }
+  };
+
+  const reintentarFactura = async (ventaId: string) => {
+    setReintentandoVentaId(ventaId);
+    try {
+      const res = await fetch("/api/afip/emitir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ venta_id: ventaId }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        toast.error(json.error ?? "AFIP rechazó el reintento");
+      } else {
+        toast.success(`Factura autorizada · CAE ${json.cae}`);
+      }
+      recargar(rango, operador);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Error de red al reintentar");
+    } finally {
+      setReintentandoVentaId(null);
+    }
+  };
+
   const select = "rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-400";
   const chip = "rounded-xl bg-white/5 px-3 py-1.5";
   const chipTitulo = "text-[10px] uppercase tracking-wider text-slate-500";
@@ -261,19 +302,29 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
 
         <div className="grid grid-cols-2 gap-2 border-b border-white/10 px-4 py-2.5 sm:grid-cols-4">
           <div className={chip}>
-            <p className={chipTitulo}>Ingresos</p>
-            <p className="text-sm font-bold text-emerald-300">{formatARS(totalesFiltrados.ingresos)}</p>
+            <p className={chipTitulo}>Ingresos en efectivo</p>
+            <p className="text-sm font-bold text-emerald-300">
+              {formatARS(totalesFiltrados.ingresos - totalesFiltrados.ingresosDigitales)}
+            </p>
+            <p className="text-[10px] text-sky-300/80" title="Cobros digitales (Transferencia / Mercado Pago / Tarjeta)">
+              +{formatARS(totalesFiltrados.ingresosDigitales)} por transf. / MP
+            </p>
           </div>
           <div className={chip}>
             <p className={chipTitulo}>Egresos en efectivo</p>
             <p className="text-sm font-bold text-red-300">{formatARS(totalesFiltrados.egresos - totalesFiltrados.egresosDigitales)}</p>
             <p className="text-[10px] text-sky-300/80" title="Transferencia / Mercado Pago: no descuenta la caja física">
-              {formatARS(totalesFiltrados.egresosDigitales)} por transf. / MP
+              −{formatARS(totalesFiltrados.egresosDigitales)} por transf. / MP
             </p>
           </div>
           <div className={chip}>
-            <p className={chipTitulo}>Egresos con stock</p>
-            <p className="text-sm font-bold text-sky-300">{formatARS(totalesFiltrados.conStock)}</p>
+            <p className={chipTitulo}>Balance por medio</p>
+            <p className="text-sm font-bold text-emerald-200">
+              Efvo.: {formatARS((totalesFiltrados.ingresos - totalesFiltrados.ingresosDigitales) - (totalesFiltrados.egresos - totalesFiltrados.egresosDigitales))}
+            </p>
+            <p className="text-[10px] text-sky-300/80">
+              Transf./MP: {formatARS(totalesFiltrados.ingresosDigitales - totalesFiltrados.egresosDigitales)} · Stock: {formatARS(totalesFiltrados.conStock)}
+            </p>
           </div>
           <div className={chip}>
             <p className={chipTitulo}>Movimientos</p>
@@ -328,6 +379,10 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
                       setMotivoAnulacion={setMotivoAnulacion}
                       iniciarAnulacion={setAnulando}
                       confirmarAnulacion={confirmarAnulacion}
+                      abriendoTicketId={abriendoTicketId}
+                      reintentandoVentaId={reintentandoVentaId}
+                      onVerTicket={abrirTicket}
+                      onReintentarFactura={reintentarFactura}
                       select={select}
                     />
                   ))}
@@ -337,6 +392,19 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
           })}
         </div>
       </div>
+
+      {ticketModal && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <TicketFiscalModal
+            ticket={ticketModal}
+            onClose={() => setTicketModal(null)}
+            onRetrySuccess={(updated) => {
+              setTicketModal(updated);
+              recargar(rango, operador);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -345,7 +413,8 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
 /** Una fila de la bitácora, con el detalle de lo movido y el vínculo con stock. */
 function FilaMovimiento({
   m, abierto, onToggle, turno, ingresos, anulando, motivoAnulacion, pending,
-  setMotivoAnulacion, iniciarAnulacion, confirmarAnulacion, select,
+  setMotivoAnulacion, iniciarAnulacion, confirmarAnulacion,
+  abriendoTicketId, reintentandoVentaId, onVerTicket, onReintentarFactura, select,
 }: {
   m: MovimientoBitacora;
   abierto: boolean;
@@ -358,6 +427,10 @@ function FilaMovimiento({
   setMotivoAnulacion: (v: string) => void;
   iniciarAnulacion: (ventaId: string) => void;
   confirmarAnulacion: () => void;
+  abriendoTicketId: string | null;
+  reintentandoVentaId: string | null;
+  onVerTicket: (ventaId: string) => void;
+  onReintentarFactura: (ventaId: string) => void;
   select: string;
 }) {
   const ingreso = esIngresoCaja(m.tipo);
@@ -412,6 +485,23 @@ function FilaMovimiento({
                   ? <Banknote className="size-3" />
                   : <Smartphone className="size-3" />}
                 {etiquetaMetodoEgreso(m.metodo_pago)}
+              </span>
+            )}
+            {m.afip && m.afip.status === "authorized" && (
+              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <CheckCircle2 className="size-3" />
+                {infoComprobante(m.afip.tipo_comprobante).nombre}{" "}
+                {formatearComprobante(m.afip.punto_venta, m.afip.numero_comprobante)} · CAE
+              </span>
+            )}
+            {m.afip && m.afip.status === "error" && (
+              <span className="inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-300">
+                <AlertTriangle className="size-3" /> Error AFIP
+              </span>
+            )}
+            {m.afip && m.afip.status === "pending" && (
+              <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                <Clock className="size-3" /> AFIP Pendiente
               </span>
             )}
           </span>
@@ -480,28 +570,75 @@ function FilaMovimiento({
           )}
 
           {m.venta_id && ingreso && (
-            anulando === m.venta_id ? (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <input
-                  autoFocus
-                  value={motivoAnulacion}
-                  onChange={(e) => setMotivoAnulacion(e.target.value)}
-                  placeholder="Motivo de la anulación"
-                  className={select}
-                />
-                <button onClick={confirmarAnulacion} disabled={pending}
-                  className="inline-flex items-center gap-1 rounded-lg bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50">
-                  {pending && <Loader2 className="size-3 animate-spin" />} Confirmar anulación
+            <div className="space-y-2 pt-1">
+              {m.afip && m.afip.status !== "none" && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                  {m.afip.cae && (
+                    <span>
+                      CAE: <b className="font-mono text-emerald-300">{m.afip.cae}</b>
+                    </span>
+                  )}
+                  {m.afip.error && (
+                    <span className="text-red-300">Error AFIP: {m.afip.error}</span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onVerTicket(m.venta_id!)}
+                  disabled={abriendoTicketId === m.venta_id}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
+                >
+                  {abriendoTicketId === m.venta_id ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <Printer className="size-3" />
+                  )}
+                  Ver Ticket / QR
                 </button>
-                <button onClick={() => iniciarAnulacion("")}
-                  className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-slate-300">Cancelar</button>
+
+                {(m.afip?.status === "error" || m.afip?.status === "pending") && (
+                  <button
+                    type="button"
+                    onClick={() => onReintentarFactura(m.venta_id!)}
+                    disabled={reintentandoVentaId === m.venta_id}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                  >
+                    {reintentandoVentaId === m.venta_id ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="size-3" />
+                    )}
+                    Reintentar Factura
+                  </button>
+                )}
+
+                {anulando === m.venta_id ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      autoFocus
+                      value={motivoAnulacion}
+                      onChange={(e) => setMotivoAnulacion(e.target.value)}
+                      placeholder="Motivo de la anulación"
+                      className={select}
+                    />
+                    <button onClick={confirmarAnulacion} disabled={pending}
+                      className="inline-flex items-center gap-1 rounded-lg bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50">
+                      {pending && <Loader2 className="size-3 animate-spin" />} Confirmar anulación
+                    </button>
+                    <button onClick={() => iniciarAnulacion("")}
+                      className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-slate-300">Cancelar</button>
+                  </div>
+                ) : (
+                  <button onClick={() => iniciarAnulacion(m.venta_id!)}
+                    className="rounded-lg border border-red-400/30 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/10">
+                    Anular venta (devuelve stock y reintegra el dinero)
+                  </button>
+                )}
               </div>
-            ) : (
-              <button onClick={() => iniciarAnulacion(m.venta_id!)}
-                className="rounded-lg border border-red-400/30 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/10">
-                Anular venta (devuelve stock y reintegra el dinero)
-              </button>
-            )
+            </div>
           )}
         </div>
       )}

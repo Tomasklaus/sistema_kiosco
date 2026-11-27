@@ -9,6 +9,24 @@ export const formatARS = (n: number) =>
   new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(n);
 
 /**
+ * Identificador único (UUID v4) para una operación que no debe aplicarse dos
+ * veces (doble clic, reintento de red). `crypto.randomUUID` sólo existe en
+ * contextos seguros (https / localhost): en una PC del local por IP se usa el
+ * respaldo con `getRandomValues`.
+ */
+export function nuevoIdOperacion(): string {
+  const c = typeof globalThis !== "undefined" ? globalThis.crypto : undefined;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  const b = new Uint8Array(16);
+  if (c && typeof c.getRandomValues === "function") c.getRandomValues(b);
+  else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/**
  * Lee un número escrito a mano (formato es-AR) sin redondearlo de más.
  *
  * - `"1.000"` → 1000 (punto como separador de miles), `"1,5"` → 1.5.

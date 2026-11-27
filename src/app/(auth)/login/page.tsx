@@ -1,8 +1,8 @@
 import { AuthScreen } from "@/components/auth/auth-screen";
 
 export const metadata = {
-  title: "Iniciar Sesión | Kiosco POS",
-  description: "Ingresá a tu cuenta de Kiosco POS para gestionar ventas, inventario y caja.",
+  title: "Iniciar Sesión | Mi Kiosko Stock",
+  description: "Ingresá a tu cuenta de Mi Kiosko Stock para gestionar ventas, inventario y caja.",
 };
 
 export default async function LoginPage({
