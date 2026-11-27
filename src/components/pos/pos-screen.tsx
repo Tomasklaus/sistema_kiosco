@@ -182,12 +182,15 @@ export function PosScreen({
       });
       return;
     }
-    beepOk();
+    // Si la lectura vino del lector USB/teclado físico (cámara cerrada), emitir el bip de caja
+    if (!camara) {
+      beepOk();
+    }
     // Los pesables abren el modal de kg/gramos (el escaneo sólo identifica el producto).
     agregar(prod);
     setUltimo(prod.nombre);
     if (prod.stock <= 0) toast.warning(`${prod.nombre} figura sin stock`);
-  }, [agregar, productos, router]);
+  }, [agregar, camara, productos, router]);
 
   useBarcodeScanner(onScan, { enabled: turnoAbierto && !camara && !ticketModal });
 

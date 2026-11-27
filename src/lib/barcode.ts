@@ -56,11 +56,29 @@ export function generarCodigoInterno(existentes: Iterable<string | null> = []): 
 
 let audioCtx: AudioContext | null = null;
 
+function obtenerAudioContext(): AudioContext | null {
+  try {
+    if (!audioCtx) {
+      const AudioCtxConstructor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtxConstructor) {
+        audioCtx = new AudioCtxConstructor();
+      }
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      void audioCtx.resume();
+    }
+    return audioCtx;
+  } catch {
+    return null;
+  }
+}
+
 function tono(freq: number, dur: number, inicio = 0, tipo: OscillatorType = "square", vol = 0.08) {
   try {
-    audioCtx ??= new (window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-    const ctx = audioCtx;
-    if (ctx.state === "suspended") void ctx.resume();
+    const ctx = obtenerAudioContext();
+    if (!ctx) return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = tipo;
@@ -76,10 +94,58 @@ function tono(freq: number, dur: number, inicio = 0, tipo: OscillatorType = "squ
   }
 }
 
-/** "Bip" corto de lectura correcta. */
-export function beepOk() { tono(1800, 0.09); }
+/**
+ * Sonido característico de escáner de caja de supermercado / kiosco.
+ * Emula el clásico "bip" metálico, nítido y agudo de pistolas lectoras láser (Zebra, Honeywell, Datalogic).
+ */
+export function beepLectorCaja() {
+  try {
+    const ctx = obtenerAudioContext();
+    if (!ctx) return;
+
+    const t0 = ctx.currentTime;
+
+    // Tono primario agudo y cristalino (2450 Hz)
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(2450, t0);
+    osc.frequency.exponentialRampToValueAtTime(2550, t0 + 0.06);
+
+    gain.gain.setValueAtTime(0.18, t0);
+    gain.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.075);
+
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + 0.08);
+
+    // Armónico secundario brillante tipo terminal POS
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = "triangle";
+    osc2.frequency.setValueAtTime(3200, t0);
+    gain2.gain.setValueAtTime(0.06, t0);
+    gain2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
+
+    osc2.connect(gain2).connect(ctx.destination);
+    osc2.start(t0);
+    osc2.stop(t0 + 0.055);
+  } catch {
+    /* sin audio disponible: fallback */
+    tono(2200, 0.08, 0, "sine", 0.15);
+  }
+}
+
+/** "Bip" de lectura correcta (sonido de caja). */
+export function beepOk() {
+  beepLectorCaja();
+}
+
 /** Doble tono grave: código no encontrado. */
-export function beepError() { tono(300, 0.14, 0, "sawtooth", 0.1); tono(220, 0.2, 0.16, "sawtooth", 0.1); }
+export function beepError() {
+  tono(300, 0.14, 0, "sawtooth", 0.1);
+  tono(220, 0.2, 0.16, "sawtooth", 0.1);
+}
 
 /* ------------------------- Etiquetas imprimibles ------------------------- */
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Camera, X } from "lucide-react";
+import { beepLectorCaja } from "@/lib/barcode";
 
 /**
  * Escáner de códigos de barras con la cámara (celular/tablet/webcam).
@@ -48,6 +49,8 @@ export function CameraScanner({ onDetect, onClose, continuo = false }: {
             // Evita leer 20 veces seguidas el mismo código mientras sigue frente a la cámara.
             if (code === ultimo.code && ahora - ultimo.t < 2000) { ultimo.t = ahora; return; }
             ultimo = { code, t: ahora };
+            // Sonido característico de caja de cobro y vibración háptica
+            beepLectorCaja();
             if (navigator.vibrate) navigator.vibrate(60);
             detectRef.current(code);
             if (!continuo) closeRef.current();
