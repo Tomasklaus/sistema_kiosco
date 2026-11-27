@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -9,9 +10,9 @@ import {
   FileText,
   Loader2,
   Printer,
-  ReceiptText,
   RefreshCw,
   Search,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { obtenerComprobanteVenta, type RangoVentasId } from "@/actions/afip";
@@ -27,7 +28,7 @@ const RANGOS: { id: RangoVentasId; label: string }[] = [
   { id: "mes", label: "Este Mes" },
 ];
 
-type FiltroAfip = "todos" | "authorized" | "problemas" | "none";
+type FiltroPago = "todos" | MetodoPago;
 
 const METODO_LABEL: Record<MetodoPago, string> = {
   efectivo: "Efectivo",
@@ -47,66 +48,55 @@ function formatFechaHoraAR(iso: string): string {
 }
 
 export function HistorialVentasPanel({
-  ventas: ventasIniciales,
+  ventas,
   rango,
-  afipHabilitado,
-  migrado,
-  error,
 }: {
   ventas: VentaHistorialRow[];
   rango: RangoVentasId;
-  afipHabilitado: boolean;
-  migrado: boolean;
+  afipHabilitado?: boolean;
+  migrado?: boolean;
   error?: string;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [filtroAfip, setFiltroAfip] = useState<FiltroAfip>("todos");
+  const [filtroPago, setFiltroPago] = useState<FiltroPago>("todos");
   const [q, setQ] = useState("");
   const [procesandoId, setProcesandoId] = useState<string | null>(null);
   const [abriendoTicketId, setAbriendoTicketId] = useState<string | null>(null);
   const [ticketModal, setTicketModal] = useState<TicketFiscalData | null>(null);
 
-  const ventas = ventasIniciales;
-
   const filtradas = useMemo(() => {
     const term = q.trim().toLowerCase();
     return ventas.filter((v) => {
-      if (filtroAfip === "authorized" && v.afip_status !== "authorized") return false;
-      if (
-        filtroAfip === "problemas" &&
-        v.afip_status !== "error" &&
-        v.afip_status !== "pending"
-      ) {
-        return false;
-      }
-      if (filtroAfip === "none" && v.afip_status !== "none") return false;
+      if (filtroPago !== "todos" && v.metodo_pago !== filtroPago) return false;
       if (!term) return true;
 
       const comp =
         v.punto_venta && v.numero_comprobante
           ? formatearComprobante(v.punto_venta, v.numero_comprobante)
           : "";
+      const refCorto = v.id.replace(/-/g, "").slice(0, 8).toLowerCase();
       return (
         v.items_resumen.toLowerCase().includes(term) ||
         v.usuario.toLowerCase().includes(term) ||
         (v.cliente ?? "").toLowerCase().includes(term) ||
         (v.cae ?? "").toLowerCase().includes(term) ||
-        comp.includes(term)
+        comp.includes(term) ||
+        refCorto.includes(term)
       );
     });
-  }, [ventas, filtroAfip, q]);
+  }, [ventas, filtroPago, q]);
 
   const kpis = useMemo(() => {
     let totalCobrado = 0;
-    let autorizadas = 0;
-    let conProblemas = 0;
+    let completadas = 0;
     for (const v of ventas) {
-      if (v.estado === "completada") totalCobrado += Number(v.total);
-      if (v.afip_status === "authorized") autorizadas += 1;
-      if (v.afip_status === "error" || v.afip_status === "pending") conProblemas += 1;
+      if (v.estado === "completada") {
+        totalCobrado += Number(v.total);
+        completadas += 1;
+      }
     }
-    return { totalCobrado, autorizadas, conProblemas };
+    return { totalCobrado, completadas };
   }, [ventas]);
 
   const verTicket = async (ventaId: string) => {
@@ -123,7 +113,7 @@ export function HistorialVentasPanel({
     }
   };
 
-  const emitirOReintentar = async (ventaId: string) => {
+  const reintentarFactura = async (ventaId: string) => {
     setProcesandoId(ventaId);
     try {
       const res = await fetch("/api/afip/emitir", {
@@ -159,10 +149,11 @@ export function HistorialVentasPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs uppercase tracking-wider text-slate-500">
-            Comprobantes y Facturación Electrónica (AFIP / ARCA)
+            Historial de Ventas y Ticket X
           </p>
           <p className="text-sm text-slate-300">
-            Consultá el estado del CAE, reintentá facturas con error e imprimí tickets 80mm / PDF.
+            Consultá tus ventas e imprimí comprobantes internos (Ticket X) en formato térmico 80mm
+            o PDF A4.
           </p>
         </div>
 
@@ -184,18 +175,27 @@ export function HistorialVentasPanel({
         </div>
       </div>
 
-      {!migrado && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+      {/* Aviso de próxima habilitación de AFIP/ARCA */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+        <div className="flex items-start gap-2.5">
+          <Sparkles className="mt-0.5 size-4 shrink-0 text-amber-400" />
           <div>
-            <p className="font-bold text-white">Migración fiscal pendiente en Supabase</p>
-            <p className="mt-0.5 opacity-90">
-              {error ??
-                "Ejecutá supabase/migrations/0014_facturacion_afip.sql para habilitar las columnas de CAE y QR."}
+            <p className="font-bold text-white">
+              Facturación electrónica AFIP / ARCA: se habilitará próximamente.
+            </p>
+            <p className="mt-0.5 text-amber-100/80">
+              Mientras tanto, cada venta genera un Ticket X (comprobante interno) listo para
+              imprimir.
             </p>
           </div>
         </div>
-      )}
+        <Link
+          href="/configuracion?tab=facturacion"
+          className="rounded-lg border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 transition hover:bg-amber-400/25"
+        >
+          Más información
+        </Link>
+      </div>
 
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -206,50 +206,42 @@ export function HistorialVentasPanel({
           <p className="mt-1 text-2xl font-extrabold text-emerald-400">
             {formatARS(kpis.totalCobrado)}
           </p>
-          <p className="text-[11px] text-slate-500">{ventas.length} operaciones</p>
+          <p className="text-[11px] text-slate-500">{kpis.completadas} operaciones completadas</p>
         </div>
 
         <div className="panel p-4">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Facturas Autorizadas (CAE)
+            Comprobantes Ticket X
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-sky-300">{kpis.autorizadas}</p>
-          <p className="text-[11px] text-slate-500">Con código QR oficial ARCA</p>
+          <p className="mt-1 text-2xl font-extrabold text-sky-300">{kpis.completadas}</p>
+          <p className="text-[11px] text-slate-500">Listos para imprimir en 80mm / PDF</p>
         </div>
 
         <div className="panel p-4">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Pendientes / Error AFIP
+            Facturación AFIP / ARCA
           </p>
-          <p
-            className={cn(
-              "mt-1 text-2xl font-extrabold",
-              kpis.conProblemas > 0 ? "text-amber-400" : "text-slate-300",
-            )}
-          >
-            {kpis.conProblemas}
-          </p>
-          <p className="text-[11px] text-slate-500">
-            {kpis.conProblemas > 0 ? "Listas para reintentar sin perder la venta" : "Todo al día"}
-          </p>
+          <p className="mt-1 text-2xl font-extrabold text-amber-300">Próximamente</p>
+          <p className="text-[11px] text-slate-500">Se habilitará en una próxima actualización</p>
         </div>
       </div>
 
-      {/* Filtros */}
+      {/* Filtros por medio de pago y búsqueda */}
       <div className="panel flex flex-wrap items-center gap-2 p-3">
         <div className="flex flex-wrap gap-1">
           {([
             { id: "todos", label: "Todas" },
-            { id: "authorized", label: "Autorizadas" },
-            { id: "problemas", label: "Error / Pendiente" },
-            { id: "none", label: "Sin factura" },
+            { id: "efectivo", label: "Efectivo" },
+            { id: "mercadopago", label: "Mercado Pago" },
+            { id: "tarjeta", label: "Tarjeta" },
+            { id: "cuenta_corriente", label: "Cta. Corriente" },
           ] as const).map((f) => (
             <button
               key={f.id}
-              onClick={() => setFiltroAfip(f.id)}
+              onClick={() => setFiltroPago(f.id)}
               className={cn(
                 "rounded-lg px-2.5 py-1.5 text-xs font-medium transition",
-                filtroAfip === f.id
+                filtroPago === f.id
                   ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                   : "bg-white/5 text-slate-400 hover:text-white",
               )}
@@ -264,7 +256,7 @@ export function HistorialVentasPanel({
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Buscar producto, CAE, N° factura..."
+            placeholder="Buscar producto, operador, cliente o ref..."
             className="w-full rounded-xl border border-white/10 bg-black/40 py-1.5 pl-8 pr-3 text-xs text-white outline-none focus:border-emerald-400"
           />
         </div>
@@ -289,8 +281,6 @@ export function HistorialVentasPanel({
               const puedeReintentar =
                 v.estado === "completada" &&
                 (v.afip_status === "error" || v.afip_status === "pending");
-              const puedeFacturarAhora =
-                v.estado === "completada" && v.afip_status === "none" && afipHabilitado;
 
               return (
                 <div
@@ -321,7 +311,7 @@ export function HistorialVentasPanel({
 
                     <p className="truncate text-sm font-medium text-white">{v.items_resumen}</p>
 
-                    {/* Estado AFIP */}
+                    {/* Estado del comprobante */}
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       {v.afip_status === "authorized" && (
                         <>
@@ -370,7 +360,7 @@ export function HistorialVentasPanel({
                     {puedeReintentar && (
                       <button
                         type="button"
-                        onClick={() => void emitirOReintentar(v.id)}
+                        onClick={() => void reintentarFactura(v.id)}
                         disabled={cargandoAfip}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-300 disabled:opacity-50"
                       >
@@ -380,22 +370,6 @@ export function HistorialVentasPanel({
                           <RefreshCw className="size-3.5" />
                         )}
                         {cargandoAfip ? "Reintentando..." : "Reintentar Factura"}
-                      </button>
-                    )}
-
-                    {puedeFacturarAhora && (
-                      <button
-                        type="button"
-                        onClick={() => void emitirOReintentar(v.id)}
-                        disabled={cargandoAfip}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
-                      >
-                        {cargandoAfip ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <ReceiptText className="size-3.5" />
-                        )}
-                        {cargandoAfip ? "Emitiendo..." : "Emitir Factura"}
                       </button>
                     )}
 

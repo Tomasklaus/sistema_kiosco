@@ -369,6 +369,9 @@ export function ConfiguracionScreen({
         >
           <ReceiptText className="size-4" />
           Facturación AFIP
+          <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+            Próximamente
+          </span>
         </button>
       </div>
 

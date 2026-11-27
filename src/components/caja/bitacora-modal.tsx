@@ -596,7 +596,7 @@ function FilaMovimiento({
                   ) : (
                     <Printer className="size-3" />
                   )}
-                  Ver Ticket / QR
+                  {m.afip?.status === "authorized" ? "Ver Factura / QR" : "Ver Ticket X"}
                 </button>
 
                 {(m.afip?.status === "error" || m.afip?.status === "pending") && (

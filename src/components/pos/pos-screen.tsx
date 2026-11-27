@@ -62,6 +62,9 @@ const COLORES = [
   "from-green-500/25 to-green-500/5 border-green-400/30",
 ];
 
+// Facturación electrónica AFIP/ARCA deshabilitada temporalmente (Próximamente)
+const AFIP_ACTIVO = false;
+
 export function PosScreen({
   productos,
   categorias = [],
@@ -117,8 +120,7 @@ export function PosScreen({
   // Producto pesable que se está pesando (modal de kg/gramos)
   const [pesando, setPesando] = useState<{ producto: ProductoUI; kg: number | null } | null>(null);
 
-  // Facturación electrónica AFIP/ARCA en el checkout
-  const [emitirFactura, setEmitirFactura] = useState<boolean>(Boolean(afipConfig?.enabled));
+  const [emitirFactura, setEmitirFactura] = useState<boolean>(false);
   // Comprobante interno (Ticket X) cuando no se emite factura electrónica
   const [abrirTicketX, setAbrirTicketX] = useState<boolean>(false);
   const [ultimoTicket, setUltimoTicket] = useState<TicketFiscalData | null>(null);
@@ -224,7 +226,7 @@ export function PosScreen({
     if (pago === "efectivo" && recibido && falta) return toast.error("El monto recibido no alcanza");
     if (pago === "cuenta_corriente" && !clienteId) return toast.error("Elegí un cliente para la venta a cuenta");
 
-    const debeEmitirAfip = Boolean(afipConfig?.enabled && emitirFactura);
+    const debeEmitirAfip = Boolean(AFIP_ACTIVO && afipConfig?.enabled && emitirFactura);
     const docDigits = limpiarDigitos(receptorDocNro);
     if (debeEmitirAfip) {
       if (receptorTipo === 96 && (docDigits.length < 7 || docDigits.length > 8)) {
@@ -733,7 +735,7 @@ export function PosScreen({
             )}
 
             {/* Facturación Electrónica AFIP / ARCA */}
-            {afipConfig?.enabled ? (
+            {AFIP_ACTIVO && afipConfig?.enabled ? (
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 space-y-2">
                 <label className="flex cursor-pointer items-center justify-between gap-2">
                   <span className="flex items-center gap-2 text-xs font-semibold text-white">
@@ -838,16 +840,23 @@ export function PosScreen({
                     className="size-4 accent-emerald-500 cursor-pointer"
                   />
                 </label>
-                {puedeEditar && (
-                  <div className="flex items-center justify-between border-t border-white/5 pt-1 text-[10px] text-slate-400">
-                    <span className="flex items-center gap-1">
-                      <ReceiptText className="size-3" /> Facturación AFIP / ARCA opcional
-                    </span>
-                    <Link href="/configuracion?tab=facturacion" className="font-semibold text-emerald-400 hover:underline">
-                      Configurar
+                <div className="flex items-center justify-between border-t border-white/5 pt-1 text-[10px] text-slate-400">
+                  <span className="flex items-center gap-1">
+                    <ReceiptText className="size-3" /> Facturación electrónica AFIP / ARCA
+                  </span>
+                  {puedeEditar ? (
+                    <Link
+                      href="/configuracion?tab=facturacion"
+                      className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-300 transition hover:bg-amber-500/20"
+                    >
+                      Se habilitará próximamente
                     </Link>
-                  </div>
-                )}
+                  ) : (
+                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[9px] font-bold text-amber-300">
+                      Próximamente
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
