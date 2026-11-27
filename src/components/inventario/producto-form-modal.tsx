@@ -1,19 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Camera, Link2, Save, Smile, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, Banknote, Camera, Clock, Link2, Save, Smartphone, Smile, Sparkles, Trash2, Truck, X } from "lucide-react";
 import { toast } from "sonner";
-import { actualizarProducto, crearProducto, eliminarProducto } from "@/actions/productos";
+import { actualizarProducto, crearProducto, eliminarProducto, registrarCompraMercaderia } from "@/actions/productos";
 import { crearCategoria } from "@/actions/categorias";
 import { CameraScanner } from "@/components/barcode/camera-scanner";
 import { EmojiPicker } from "@/components/inventario/emoji-picker";
 import { generarCodigoInterno, normalizarCodigo } from "@/lib/barcode";
-import { METODOS_EGRESO, MOTIVOS_STOCK, type MetodoEgreso } from "@/lib/bitacora";
+import { ESTADOS_PAGO_COMPRA, METODOS_EGRESO, MOTIVOS_STOCK, type MetodoEgreso } from "@/lib/bitacora";
 import {
-  EMOJI_FALLBACK, EMOJI_POR_CATEGORIA, normalizarNombreCategoria, normalizarUnidadVenta, redondearStock,
+  EMOJI_FALLBACK, EMOJI_POR_CATEGORIA, normalizarNombreCategoria, normalizarUnidadVenta, redondearDinero, redondearStock,
 } from "@/lib/producto-ui";
 import { cn, formatARS, formatCantidad, nuevoIdOperacion, parseNumeroPositivo } from "@/lib/utils";
-import type { ProductoUI, UnidadVenta } from "@/types";
+import type { EstadoPagoCompra, ProductoUI, UnidadVenta } from "@/types";
 
 type Cat = { id: string; nombre: string };
 
@@ -46,11 +46,13 @@ const inputCls = "w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2
 const NUEVA_CATEGORIA = "__nueva__";
 
 /** Modal para crear o editar un producto con todos sus campos. */
-export function ProductoFormModal({ producto, categorias, codigoInicial, ocultarCostos = false, onClose, onSaved }: {
+export function ProductoFormModal({ producto, categorias, codigoInicial, ocultarCostos = false, turnoAbierto = true, onClose, onSaved }: {
   producto?: ProductoUI | null;
   categorias: Cat[];
   codigoInicial?: string;
   ocultarCostos?: boolean;
+  /** Si el operador tiene un turno de caja abierto (requerido para descontar compras en efectivo o transferencia). */
+  turnoAbierto?: boolean;
   onClose: () => void;
   onSaved?: (mensaje: string) => void;
 }) {
@@ -62,14 +64,16 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
   const [borrar, setBorrar] = useState(false);
   // Categoría nueva escrita desde el propio formulario (se crea antes de guardar)
   const [catNueva, setCatNueva] = useState("");
-  // Trazabilidad del cambio de stock (bitácora de caja, migración 0008)
-  const [motivo, setMotivo] = useState<string>("");
+  // Trazabilidad del cambio de stock (bitácora de caja, migración 0008 / 0016)
+  const [motivo, setMotivo] = useState<string>("compra_proveedor");
+  const [proveedorStock, setProveedorStock] = useState("");
+  const [estadoPagoCompra, setEstadoPagoCompra] = useState<EstadoPagoCompra>("pendiente");
+  const [totalCompraManual, setTotalCompraManual] = useState<string | null>(null);
   const [detalleStock, setDetalleStock] = useState("");
   const [referenciaStock, setReferenciaStock] = useState("");
-  // ¿La reposición de mercadería estuvo vinculada con un egreso de caja?
+  // ¿La baja de stock estuvo vinculada con un egreso de caja?
   const [conEgreso, setConEgreso] = useState(false);
-  const [sinCaja, setSinCaja] = useState(false);
-  // De dónde salió la plata del egreso (migración 0011).
+  // De dónde salió la plata del egreso en bajas de stock (migración 0011).
   const [metodoPago, setMetodoPago] = useState<MetodoEgreso>("efectivo");
   // Id de este guardado: si se reintenta (red lenta, doble clic) la base no
   // vuelve a sumar el stock (migración 0015).
@@ -81,8 +85,15 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
 
   const stockCambio = editando ? redondearStock(parseNumeroPositivo(form.stock) - Number(producto?.stock ?? 0)) : 0;
   const stockAumenta = stockCambio > 0;
-  const motivoElegido = MOTIVOS_STOCK.find((m) => m.id === motivo);
-  const afectaCaja = motivoElegido?.ingreso ? !sinCaja : conEgreso;
+  const afectaCaja = stockAumenta ? estadoPagoCompra !== "pendiente" : conEgreso;
+  const totalCompraCalculado = stockAumenta
+    ? redondearDinero(stockCambio * parseNumeroPositivo(form.costo))
+    : 0;
+  const totalCompraFinal =
+    totalCompraManual !== null ? parseNumeroPositivo(totalCompraManual) : totalCompraCalculado;
+  const requiereCajaCompra =
+    editando && stockAumenta && (estadoPagoCompra === "efectivo" || estadoPagoCompra === "transferencia");
+  const sinCajaParaCompra = requiereCajaCompra && !turnoAbierto;
   // Producto pesable: el precio es por kg y el stock está en kg (3 decimales).
   const pesable = form.unidad === "kg";
   const sufijoStock = pesable ? "kg" : "u.";
@@ -116,6 +127,18 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
     }
     if (!pesable && stockDecimal) {
       return toast.error("Un producto por unidad no puede tener stock con decimales: ajustá el stock");
+    }
+    if (sinCajaParaCompra) {
+      return toast.error(
+        `No hay una caja abierta. Abrí un turno de caja para descontar el pago en ${
+          estadoPagoCompra === "efectivo" ? "efectivo" : "transferencia / Mercado Pago"
+        } o elegí "Pendiente / Cuenta corriente".`,
+      );
+    }
+    if (requiereCajaCompra && totalCompraFinal <= 0) {
+      return toast.error(
+        "Indicá un monto total de compra mayor a $0 para descontar de la caja (o elegí Pendiente / Cuenta corriente).",
+      );
     }
 
     guardandoRef.current = true;
@@ -155,6 +178,49 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
         acceso_rapido: form.favorito,
         unidad_venta: form.unidad,
       };
+
+      // Si está editando y aumentó el stock (ingreso de mercadería / compra a proveedor),
+      // usamos `registrarCompraMercaderia` para que sume el stock y, si corresponde,
+      // descuente automáticamente el egreso en la caja activa vinculado por compra_id.
+      if (editando && stockAumenta) {
+        const { stock: _stockNuevo, ...datosSinStock } = datos;
+        void _stockNuevo;
+        const rCampos = await actualizarProducto(producto!.id, datosSinStock);
+        if (!rCampos.ok) {
+          terminar();
+          return toast.error(rCampos.error ?? "Error al actualizar datos del producto");
+        }
+        const rCompra = await registrarCompraMercaderia({
+          items: [
+            {
+              producto_id: producto!.id,
+              cantidad: stockCambio,
+              costo_unitario: datos.precio_costo > 0 ? datos.precio_costo : undefined,
+            },
+          ],
+          estado_pago: estadoPagoCompra,
+          proveedor: proveedorStock.trim() || null,
+          total: totalCompraFinal,
+          motivo: motivo || "compra_proveedor",
+          referencia: referenciaStock.trim() || null,
+          detalle: detalleStock.trim() || null,
+          operacion_id: operacionId,
+        });
+        terminar();
+        if (!rCompra.ok) return toast.error(rCompra.error ?? "Error al registrar el ingreso de stock");
+        const msgExtra =
+          estadoPagoCompra === "efectivo"
+            ? ` · Egreso de ${formatARS(totalCompraFinal)} en Efectivo`
+            : estadoPagoCompra === "transferencia"
+              ? ` · Egreso de ${formatARS(totalCompraFinal)} en Transf./MP`
+              : "";
+        const mensaje = `Stock actualizado (+${formatCantidad(stockCambio)} ${sufijoStock})${msgExtra}`;
+        toast.success(mensaje);
+        onSaved?.(mensaje);
+        onClose();
+        return;
+      }
+
       const r = editando
         ? await actualizarProducto(producto!.id, datos, {
             motivo: motivo || undefined,
@@ -305,13 +371,14 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
 
             {/* Trazabilidad del stock: queda en la bitácora de caja del turno */}
             {editando && stockCambio !== 0 && (
-              <div className="col-span-2 space-y-2 rounded-lg border border-sky-400/25 bg-sky-400/5 p-2.5 sm:col-span-6">
+              <div className="col-span-2 space-y-2.5 rounded-lg border border-sky-400/25 bg-sky-400/5 p-3 sm:col-span-6">
                 <p className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-200">
                   <Link2 className="size-3.5" />
                   {stockAumenta
-                    ? `Ingreso de ${formatCantidad(Math.abs(stockCambio))} ${sufijoStock}`
-                    : `Egreso de ${formatCantidad(Math.abs(stockCambio))} ${sufijoStock}`} de stock · queda en la bitácora
+                    ? `Ingreso de +${formatCantidad(Math.abs(stockCambio))} ${sufijoStock}`
+                    : `Egreso de −${formatCantidad(Math.abs(stockCambio))} ${sufijoStock}`} de stock · queda vinculado en la bitácora
                 </p>
+
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="text-[11px] font-medium text-slate-400">
                     Motivo
@@ -328,52 +395,135 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
                       placeholder="Ej. factura A-0001-123" className={cn(inputCls, "mt-1")} />
                   </label>
                 </div>
-                <input value={detalleStock} onChange={(e) => setDetalleStock(e.target.value)}
-                  placeholder="Especificación: proveedor, qué llegó, observaciones…"
-                  className={cn(inputCls, "w-full")} />
-                <label className="flex items-center gap-2 text-[11px] text-slate-300">
-                  <input type="checkbox"
-                    checked={motivoElegido?.ingreso ? !sinCaja : conEgreso}
-                    onChange={(e) => (motivoElegido?.ingreso ? setSinCaja(!e.target.checked) : setConEgreso(e.target.checked))}
-                    className="size-4 accent-emerald-500" />
-                  {stockAumenta
-                    ? "La mercadería ingresó sin movimiento de caja (no hubo pago)"
-                    : "El stock salió vinculado con un egreso de caja"}
-                </label>
 
-                {/* ¿Con qué se pagó la mercadería? (migración 0011) */}
-                {afectaCaja && (
-                  <div className="space-y-1.5 rounded-lg border border-white/10 bg-black/20 p-2.5">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Método de pago de la compra
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {METODOS_EGRESO.map((m) => {
-                        const activo = metodoPago === m.id;
-                        return (
-                          <button key={m.id} type="button" aria-pressed={activo}
-                            onClick={() => setMetodoPago(m.id)} title={m.detalle}
-                            className={cn(
-                              "rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition",
-                              activo
-                                ? m.id === "efectivo"
-                                  ? "border-emerald-400/50 bg-emerald-400/10 text-emerald-200"
-                                  : "border-sky-400/50 bg-sky-400/10 text-sky-200"
-                                : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10",
-                            )}>
-                            {m.label}
-                            <span className="mt-0.5 block text-[10px] font-normal opacity-80">{m.detalle}</span>
-                          </button>
-                        );
-                      })}
+                {stockAumenta ? (
+                  <>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <label className="text-[11px] font-medium text-slate-400">
+                        <span className="flex items-center gap-1 text-slate-300">
+                          <Truck className="size-3.5 text-emerald-400" /> Proveedor (opcional)
+                        </span>
+                        <input
+                          value={proveedorStock}
+                          onChange={(e) => setProveedorStock(e.target.value)}
+                          placeholder="Ej: Preventista Coca-Cola"
+                          className={cn(inputCls, "mt-1")}
+                        />
+                      </label>
+                      <label className="text-[11px] font-medium text-slate-400">
+                        Total de la compra ($)
+                        <input
+                          value={totalCompraManual !== null ? totalCompraManual : String(totalCompraCalculado || "")}
+                          inputMode="decimal"
+                          onChange={(e) => setTotalCompraManual(e.target.value.replace(/[^\d.,]/g, ""))}
+                          placeholder="0"
+                          className={cn(inputCls, "mt-1 font-bold text-emerald-300")}
+                        />
+                      </label>
                     </div>
-                    <p className="text-[10px] text-slate-500">
-                      Sólo documenta con qué se pagó la mercadería: no registra el pago. El dinero se carga una
-                      sola vez desde Caja → Registrar gasto (marcando “vinculado a un ingreso de stock”).
-                    </p>
-                  </div>
-                )}
 
+                    <div className="space-y-1.5 rounded-lg border border-white/10 bg-black/25 p-2.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Estado / Medio de pago del pedido
+                      </p>
+                      <div className="grid gap-1.5 sm:grid-cols-3">
+                        {ESTADOS_PAGO_COMPRA.map((op) => {
+                          const activo = estadoPagoCompra === op.id;
+                          const Icon =
+                            op.id === "efectivo"
+                              ? Banknote
+                              : op.id === "transferencia"
+                                ? Smartphone
+                                : Clock;
+                          return (
+                            <button
+                              key={op.id}
+                              type="button"
+                              aria-pressed={activo}
+                              onClick={() => setEstadoPagoCompra(op.id)}
+                              className={cn(
+                                "rounded-lg border p-2 text-left text-[11px] font-semibold transition",
+                                activo
+                                  ? op.id === "efectivo"
+                                    ? "border-emerald-400/60 bg-emerald-400/15 text-emerald-200"
+                                    : op.id === "transferencia"
+                                      ? "border-sky-400/60 bg-sky-400/15 text-sky-200"
+                                      : "border-amber-400/60 bg-amber-400/15 text-amber-200"
+                                  : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10",
+                              )}
+                            >
+                              <span className="flex items-center gap-1">
+                                <Icon className="size-3.5 shrink-0" />
+                                {op.label}
+                              </span>
+                              <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                                {op.detalle}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {sinCajaParaCompra && (
+                        <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-400/40 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+                          <span>
+                            <b>No hay una caja abierta.</b> Abrí un turno de caja para descontar el pago en{" "}
+                            {estadoPagoCompra === "efectivo" ? "efectivo" : "transferencia / MP"}, o elegí{" "}
+                            <b>Pendiente / Cuenta corriente</b>.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <input
+                      value={detalleStock}
+                      onChange={(e) => setDetalleStock(e.target.value)}
+                      placeholder="Observaciones adicionales (opcional)…"
+                      className={cn(inputCls, "w-full")}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <input value={detalleStock} onChange={(e) => setDetalleStock(e.target.value)}
+                      placeholder="Especificación: motivo de la baja, observaciones…"
+                      className={cn(inputCls, "w-full")} />
+                    <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                      <input type="checkbox"
+                        checked={conEgreso}
+                        onChange={(e) => setConEgreso(e.target.checked)}
+                        className="size-4 accent-emerald-500" />
+                      El stock salió vinculado con un egreso de caja
+                    </label>
+                    {afectaCaja && (
+                      <div className="space-y-1.5 rounded-lg border border-white/10 bg-black/20 p-2.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Método de pago
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {METODOS_EGRESO.map((m) => {
+                            const activo = metodoPago === m.id;
+                            return (
+                              <button key={m.id} type="button" aria-pressed={activo}
+                                onClick={() => setMetodoPago(m.id)} title={m.detalle}
+                                className={cn(
+                                  "rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition",
+                                  activo
+                                    ? m.id === "efectivo"
+                                      ? "border-emerald-400/50 bg-emerald-400/10 text-emerald-200"
+                                      : "border-sky-400/50 bg-sky-400/10 text-sky-200"
+                                    : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10",
+                                )}>
+                                {m.label}
+                                <span className="mt-0.5 block text-[10px] font-normal opacity-80">{m.detalle}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
 

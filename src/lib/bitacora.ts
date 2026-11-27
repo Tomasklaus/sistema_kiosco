@@ -118,6 +118,32 @@ export function aporteEfectivo(tipo: TipoMovCaja, metodoPago: string | null | un
   return esIngresoCaja(tipo) ? Number(monto) || 0 : -(Number(monto) || 0);
 }
 
+/** Aporte de un movimiento de caja al saldo digital (Mercado Pago / Transferencia) del turno. */
+export function aporteDigital(tipo: TipoMovCaja, metodoPago: string | null | undefined, monto: number): number {
+  if (esMetodoEfectivo(metodoPago)) return 0;
+  if (tipo === "nota_stock") return 0;
+  return esIngresoCaja(tipo) ? Number(monto) || 0 : -(Number(monto) || 0);
+}
+
+/** Opciones de Estado / Medio de pago al ingresar mercadería o compras a proveedor (migración 0016). */
+export const ESTADOS_PAGO_COMPRA = [
+  {
+    id: "efectivo" as const,
+    label: "Efectivo (Caja)",
+    detalle: "Suma el stock y descuenta el total del efectivo de la caja abierta",
+  },
+  {
+    id: "transferencia" as const,
+    label: "Transferencia / Mercado Pago",
+    detalle: "Suma el stock y descuenta el total del saldo digital de la caja abierta",
+  },
+  {
+    id: "pendiente" as const,
+    label: "Pendiente / Cuenta corriente",
+    detalle: "Suma el stock sin generar egreso ni descontar dinero de la caja",
+  },
+] as const;
+
 /** Total de unidades que entraron (positivas) en una lista de ítems. */
 export const unidadesEntrada = (items: ItemMovimiento[] | null | undefined) =>
   (items ?? []).reduce((a, i) => a + (Number(i.cantidad) > 0 ? Number(i.cantidad) : 0), 0);

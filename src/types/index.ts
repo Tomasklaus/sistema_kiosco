@@ -3,6 +3,13 @@
 export type MetodoPago = "efectivo" | "mercadopago" | "tarjeta" | "cuenta_corriente";
 /** Un egreso nunca se paga "a cuenta corriente". */
 export type MetodoPagoEgreso = Exclude<MetodoPago, "cuenta_corriente">;
+/**
+ * Estado / medio de pago al ingresar mercadería o compra a proveedor (migración 0016):
+ * - `efectivo`:      suma stock y registra egreso en efectivo en la caja activa.
+ * - `transferencia`: suma stock y registra egreso en saldo digital (MP / Transferencia) en la caja activa.
+ * - `pendiente`:     suma stock sin descontar de la caja (cuenta corriente / sin pago).
+ */
+export type EstadoPagoCompra = "efectivo" | "transferencia" | "pendiente";
 export type RolUsuario = "owner" | "admin" | "cajero";
 
 /**
@@ -52,6 +59,12 @@ export interface TurnoCaja {
   id: string;
   estado: "abierto" | "cerrado";
   monto_inicial: number;
+  /** Saldo inicial en cuenta digital (Mercado Pago / Transferencia) al abrir el turno (migración 0016). */
+  saldo_inicial_digital?: number;
+  efectivo_esperado?: number | null;
+  saldo_digital_esperado?: number | null;
+  efectivo_contado?: number | null;
+  diferencia?: number | null;
   abierto_at: string;
   cerrado_at: string | null;
 }
@@ -159,6 +172,7 @@ export interface TurnoBitacora {
   estado: "abierto" | "cerrado";
   usuario: string;
   monto_inicial: number;
+  saldo_inicial_digital?: number;
   diferencia: number | null;
 }
 

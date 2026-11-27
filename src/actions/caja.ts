@@ -25,10 +25,27 @@ export async function obtenerCaja(): Promise<CajaData | null> {
   return { turno, movimientos: (movimientos ?? []) as CajaData["movimientos"] };
 }
 
-export async function abrirTurno(montoInicial: number): Promise<ActionResult> {
+export async function abrirTurno(
+  montoInicial: number,
+  saldoInicialDigital = 0,
+): Promise<ActionResult> {
   const supabase = await createClient();
-  const { error } = await supabase.rpc("abrir_turno", { p_monto_inicial: montoInicial });
-  if (error) return { ok: false, error: error.message };
+  const { error } = await supabase.rpc("abrir_turno", {
+    p_monto_inicial: Math.max(0, Number(montoInicial) || 0),
+    p_saldo_inicial_digital: Math.max(0, Number(saldoInicialDigital) || 0),
+  });
+  if (error) {
+    // Fallback compatible si aún no se corrió la migración 0016 (firma de 1 argumento).
+    if (error.code === "PGRST202" || error.code === "42883" || /abrir_turno/i.test(error.message)) {
+      const retry = await supabase.rpc("abrir_turno", {
+        p_monto_inicial: Math.max(0, Number(montoInicial) || 0),
+      });
+      if (retry.error) return { ok: false, error: retry.error.message };
+      revalidatePath("/", "layout");
+      return { ok: true };
+    }
+    return { ok: false, error: error.message };
+  }
   revalidatePath("/", "layout");
   return { ok: true };
 }
@@ -68,7 +85,9 @@ export async function registrarEgreso(
   return { ok: true, data: data as string };
 }
 
-export async function cerrarTurno(efectivoContado: number): Promise<ActionResult<{ esperado: number; contado: number; diferencia: number }>> {
+export async function cerrarTurno(
+  efectivoContado: number,
+): Promise<ActionResult<{ esperado: number; digital_esperado?: number; contado: number; diferencia: number }>> {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("cerrar_turno", { p_efectivo_contado: efectivoContado });
   if (error) return { ok: false, error: error.message };
@@ -198,7 +217,7 @@ export async function obtenerBitacora(
     consulta,
     supabase
       .from("turnos_caja")
-      .select("id, abierto_at, cerrado_at, estado, monto_inicial, diferencia, usuario_apertura")
+      .select("*")
       .gte("abierto_at", desde.toISOString())
       .lt("abierto_at", hasta.toISOString())
       .order("abierto_at", { ascending: false })
@@ -264,7 +283,7 @@ export async function obtenerBitacora(
 
   const turnosRaw = (turnos.data ?? []) as unknown as {
     id: string; abierto_at: string; cerrado_at: string | null; estado: TurnoBitacora["estado"];
-    monto_inicial: number; diferencia: number | null; usuario_apertura: string;
+    monto_inicial: number; saldo_inicial_digital?: number; diferencia: number | null; usuario_apertura: string;
   }[];
 
   return {
@@ -280,6 +299,7 @@ export async function obtenerBitacora(
       cerrado_at: t.cerrado_at,
       estado: t.estado,
       monto_inicial: Number(t.monto_inicial),
+      saldo_inicial_digital: Number(t.saldo_inicial_digital ?? 0),
       diferencia: t.diferencia === null ? null : Number(t.diferencia),
       usuario: nombreDe(t.usuario_apertura),
     })),

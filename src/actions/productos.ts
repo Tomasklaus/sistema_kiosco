@@ -7,7 +7,7 @@ import {
   normalizarEmoji, normalizarNombreProducto, normalizarUnidadVenta, redondearDinero, redondearStock,
   toUI, validarProducto,
 } from "@/lib/producto-ui";
-import type { ActionResult, MetodoPagoEgreso, ProductoUI, UnidadVenta } from "@/types";
+import type { ActionResult, EstadoPagoCompra, MetodoPagoEgreso, ProductoUI, UnidadVenta } from "@/types";
 
 /** Campos de un producto editables en cualquier pantalla (inventario, POS, etc.). */
 export type ProductoEditable = {
@@ -236,4 +236,213 @@ export async function cargarDatosDemo(): Promise<ActionResult> {
   if (error) return { ok: false, error: error.message };
   revalidatePath("/", "layout");
   return { ok: true };
+}
+
+export type ItemCompraMercaderia = {
+  producto_id: string;
+  cantidad: number;
+  costo_unitario?: number;
+};
+
+export type InputCompraMercaderia = {
+  items: ItemCompraMercaderia[];
+  estado_pago: EstadoPagoCompra;
+  proveedor?: string | null;
+  total?: number | null;
+  motivo?: string;
+  referencia?: string | null;
+  detalle?: string | null;
+  operacion_id?: string;
+};
+
+export type ResultadoCompraMercaderia = {
+  compra_id: string;
+  movimiento_id: string | null;
+  estado_pago: EstadoPagoCompra;
+  total: number;
+  duplicado?: boolean;
+};
+
+/**
+ * Registra un ingreso de mercadería / compra a proveedor (1 o varios productos):
+ * - Suma el stock de los productos ingresados.
+ * - Según `estado_pago`:
+ *     1) `efectivo`:      registra automáticamente el egreso en efectivo en la caja activa.
+ *     2) `transferencia`: registra automáticamente el egreso en el saldo digital (MP/Transf.) de la caja activa.
+ *     3) `pendiente`:     suma el stock sin descontar dinero de la caja (Cuenta corriente).
+ * - Vincula la actualización de stock y el movimiento de caja por `compra_id` / `referencia`.
+ * - Si se elige descontar de caja (`efectivo` o `transferencia`) y no hay una caja abierta,
+ *   devuelve un mensaje claro sin modificar el stock.
+ */
+export async function registrarCompraMercaderia(
+  input: InputCompraMercaderia,
+): Promise<ActionResult<ResultadoCompraMercaderia>> {
+  const itemsLimpios = (input.items ?? [])
+    .map((it) => ({
+      producto_id: it.producto_id,
+      cantidad: redondearStock(Number(it.cantidad) || 0),
+      costo_unitario:
+        it.costo_unitario !== undefined && Number(it.costo_unitario) >= 0
+          ? redondearDinero(Number(it.costo_unitario))
+          : undefined,
+    }))
+    .filter((it) => it.producto_id && it.cantidad > 0);
+
+  if (!itemsLimpios.length) {
+    return { ok: false, error: "Ingresá al menos un producto con cantidad mayor a cero" };
+  }
+
+  const estado: EstadoPagoCompra =
+    input.estado_pago === "efectivo" || input.estado_pago === "transferencia"
+      ? input.estado_pago
+      : "pendiente";
+
+  const totalExplicit =
+    input.total !== null && input.total !== undefined ? redondearDinero(Number(input.total)) : null;
+
+  if ((estado === "efectivo" || estado === "transferencia") && totalExplicit !== null && totalExplicit <= 0) {
+    return {
+      ok: false,
+      error: "Indicá un monto total de compra mayor a $0 para descontar de la caja (o elegí Pendiente / Cuenta corriente).",
+    };
+  }
+
+  const opId = input.operacion_id || nuevoIdOperacion();
+  const proveedor = input.proveedor?.trim() || null;
+  const referencia = input.referencia?.trim() || null;
+  const detalle = input.detalle?.trim() || null;
+  const motivo = input.motivo?.trim() || "compra_proveedor";
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("registrar_compra_mercaderia", {
+    p_items: itemsLimpios,
+    p_estado_pago: estado,
+    p_proveedor: proveedor,
+    p_total: totalExplicit,
+    p_motivo: motivo,
+    p_referencia: referencia,
+    p_detalle: detalle,
+    p_operacion: opId,
+  });
+
+  if (!error && data) {
+    revalidatePath("/", "layout");
+    return { ok: true, data: data as ResultadoCompraMercaderia };
+  }
+
+  // Fallback si la migración 0016 todavía no se corrió en Supabase
+  const faltaRpc0016 =
+    error &&
+    (error.code === "PGRST202" ||
+      error.code === "42883" ||
+      /could not find the function|registrar_compra_mercaderia.*does not exist/i.test(error.message));
+
+  if (!faltaRpc0016) {
+    return { ok: false, error: error?.message ?? "No se pudo registrar el ingreso de mercadería" };
+  }
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "No autenticado" };
+
+  const { data: turnoAbierto } = await supabase
+    .from("turnos_caja")
+    .select("id")
+    .eq("estado", "abierto")
+    .eq("usuario_apertura", user.id)
+    .maybeSingle();
+
+  if ((estado === "efectivo" || estado === "transferencia") && !turnoAbierto) {
+    return {
+      ok: false,
+      error: `No hay una caja abierta. Abrí un turno de caja para descontar el pago en ${
+        estado === "efectivo" ? "efectivo" : "transferencia / Mercado Pago"
+      } o elegí "Pendiente / Cuenta corriente".`,
+    };
+  }
+
+  // Leer productos actuales para calcular costos y actualizar stock
+  const ids = itemsLimpios.map((i) => i.producto_id);
+  const { data: prodsActuales, error: prodErr } = await supabase
+    .from("productos")
+    .select("id, nombre, stock, precio_costo")
+    .in("id", ids);
+
+  if (prodErr || !prodsActuales?.length) {
+    return { ok: false, error: prodErr?.message ?? "No se encontraron los productos seleccionados" };
+  }
+
+  const mapaProd = new Map(
+    (prodsActuales as { id: string; nombre: string; stock: number; precio_costo: number }[]).map((p) => [p.id, p]),
+  );
+
+  let totalCalculado = 0;
+  const nombresResumen: string[] = [];
+
+  for (const it of itemsLimpios) {
+    const p = mapaProd.get(it.producto_id);
+    if (!p) continue;
+    const costo = it.costo_unitario !== undefined && it.costo_unitario > 0 ? it.costo_unitario : Number(p.precio_costo ?? 0);
+    totalCalculado += redondearDinero(it.cantidad * costo);
+    nombresResumen.push(`${p.nombre} (+${it.cantidad})`);
+  }
+
+  const totalFinal = totalExplicit !== null ? totalExplicit : redondearDinero(totalCalculado);
+  if ((estado === "efectivo" || estado === "transferencia") && totalFinal <= 0) {
+    return {
+      ok: false,
+      error: "Indicá un monto total de compra mayor a $0 para descontar de la caja (o elegí Pendiente / Cuenta corriente).",
+    };
+  }
+
+  const refCompra = referencia || `compra:${opId}`;
+
+  // Actualizar stock de cada producto
+  for (let idx = 0; idx < itemsLimpios.length; idx++) {
+    const it = itemsLimpios[idx];
+    const p = mapaProd.get(it.producto_id);
+    if (!p) continue;
+    const nuevoStock = redondearStock(Number(p.stock ?? 0) + it.cantidad);
+    const camposUpdate: ProductoEditable = { stock: nuevoStock };
+    if (it.costo_unitario !== undefined && it.costo_unitario > 0) {
+      camposUpdate.precio_costo = it.costo_unitario;
+    }
+    const rUpd = await actualizarProducto(p.id, camposUpdate, {
+      motivo,
+      detalle: [proveedor ? `Proveedor: ${proveedor}` : null, detalle].filter(Boolean).join(" — ") || undefined,
+      referencia: itemsLimpios.length === 1 ? refCompra : `${refCompra}:${idx + 1}`,
+      afecta_caja: estado !== "pendiente",
+      metodo_pago: estado === "transferencia" ? "mercadopago" : "efectivo",
+      stock_anterior: Number(p.stock ?? 0),
+    });
+    if (!rUpd.ok) return { ok: false, error: rUpd.error ?? `Error al actualizar stock de ${p.nombre}` };
+  }
+
+  let movId: string | null = null;
+  if (estado === "efectivo" || estado === "transferencia") {
+    const metodoCaja: MetodoPagoEgreso = estado === "efectivo" ? "efectivo" : "mercadopago";
+    const concepto = `Compra mercadería${proveedor ? ` — ${proveedor}` : ""}`;
+    const detalleMov = [nombresResumen.slice(0, 4).join(", "), detalle].filter(Boolean).join(" — ");
+    const { data: egresoId, error: egErr } = await supabase.rpc("registrar_egreso_stock", {
+      p_monto: totalFinal,
+      p_concepto: concepto,
+      p_detalle: detalleMov || "Ingreso de mercadería",
+      p_motivo: motivo,
+      p_referencia: `${refCompra}:egreso`,
+      p_forma_pago: estado,
+      p_metodo_pago: metodoCaja,
+    });
+    if (egErr) return { ok: false, error: egErr.message };
+    movId = (egresoId as string) ?? null;
+  }
+
+  revalidatePath("/", "layout");
+  return {
+    ok: true,
+    data: {
+      compra_id: opId,
+      movimiento_id: movId,
+      estado_pago: estado,
+      total: totalFinal,
+    },
+  };
 }

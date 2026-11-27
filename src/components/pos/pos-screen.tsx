@@ -3,22 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { 
-  Banknote, 
-  BookUser, 
-  Camera, 
-  CreditCard, 
-  Handshake, 
+import {
+  Banknote,
+  BookUser,
+  Camera,
+  CreditCard,
+  Handshake,
   Loader2,
-  Lock, 
-  Minus, 
-  Plus, 
+  Lock,
+  Minus,
+  Plus,
   Pencil,
   Printer,
-  Radio, 
+  Radio,
   ReceiptText,
   Scale,
-  Search, 
+  Search,
   Trash2,
   Receipt,
   Grid
@@ -106,11 +106,12 @@ export function PosScreen({
   const [recibido, setRecibido] = useState("");
   const [clienteId, setClienteId] = useState("");
   const [fondo, setFondo] = useState("");
+  const [fondoDigital, setFondoDigital] = useState("");
   const [flash, setFlash] = useState(false);
   const [camara, setCamara] = useState(false);
   const [lectura, setLectura] = useState(false);
   const [ultimo, setUltimo] = useState<string | null>(null);
-  
+
   // Vista en móvil: "catalogo" (para agregar productos) o "ticket" (para cobrar)
   const [vistaMobile, setVistaMobile] = useState<"catalogo" | "ticket">("catalogo");
 
@@ -129,7 +130,7 @@ export function PosScreen({
   const [receptorCondIva, setReceptorCondIva] = useState<CondicionIvaReceptorAfip>(5);
   const [emitiendoAfip, setEmitiendoAfip] = useState(false);
   const [ticketModal, setTicketModal] = useState<TicketFiscalData | null>(null);
-  
+
   const searchRef = useRef<HTMLInputElement>(null);
 
   const totalVenta = total();
@@ -312,8 +313,8 @@ export function PosScreen({
       };
       setUltimoTicket(ticketLocal);
 
-      clear(); 
-      setRecibido(""); 
+      clear();
+      setRecibido("");
       setClienteId("");
       setReceptorTipo(99);
       setReceptorDocNro("");
@@ -422,21 +423,41 @@ export function PosScreen({
   if (!turnoAbierto) {
     return (
       <div className="grid h-full place-items-center py-10 px-4">
-        <div className="panel w-full max-w-sm space-y-4 p-6 text-center">
+        <div className="panel w-full max-w-md space-y-4 p-6 text-center">
           <Lock className="mx-auto size-10 text-emerald-400" />
           <h2 className="text-xl font-bold">No hay turno de caja abierto</h2>
-          <p className="text-sm text-slate-400">Abrí el turno con el efectivo inicial para empezar a vender.</p>
-          <input 
-            value={fondo} 
-            onChange={(e) => setFondo(e.target.value.replace(/[^\d.,]/g, ""))} 
-            placeholder="Fondo inicial (ej: 10000)"
-            inputMode="decimal"
-            className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2.5 text-center text-lg outline-none focus:border-emerald-400" 
-          />
-          <button 
+          <p className="text-sm text-slate-400">
+            Abrí el turno indicando el efectivo inicial y, opcionalmente, el saldo inicial en Mercado Pago.
+          </p>
+          <div className="space-y-3 text-left">
+            <label className="block text-xs font-semibold text-slate-300">
+              <span className="text-emerald-300">Efectivo inicial en caja ($)</span>
+              <input
+                value={fondo}
+                onChange={(e) => setFondo(e.target.value.replace(/[^\d.,]/g, ""))}
+                placeholder="Ej: 10000"
+                inputMode="decimal"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-base outline-none focus:border-emerald-400"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-slate-300">
+              <span className="text-sky-300">Saldo inicial digital — Mercado Pago / Transf. (opcional)</span>
+              <input
+                value={fondoDigital}
+                onChange={(e) => setFondoDigital(e.target.value.replace(/[^\d.,]/g, ""))}
+                placeholder="0 (opcional, ej: 25000)"
+                inputMode="decimal"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-base outline-none focus:border-sky-400"
+              />
+            </label>
+          </div>
+          <button
             disabled={pending}
             onClick={() => start(async () => {
-              const r = await abrirTurno(parseNumeroPositivo(fondo));
+              const r = await abrirTurno(
+                parseNumeroPositivo(fondo),
+                parseNumeroPositivo(fondoDigital),
+              );
               if (!r.ok) return toast.error(r.error);
               toast.success("Turno abierto"); router.refresh();
             })}
@@ -483,24 +504,24 @@ export function PosScreen({
           {/* Barra de búsqueda, lector y cámara */}
           <div className="panel flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3">
             <Search className="size-4.5 text-slate-500 shrink-0" />
-            <input 
-              ref={searchRef} 
-              value={query} 
-              onChange={(e) => setQuery(e.target.value)} 
+            <input
+              ref={searchRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
               onKeyDown={buscarEnter}
               placeholder="Buscar producto o escanear..."
-              className="flex-1 min-w-[160px] bg-transparent text-sm outline-none placeholder:text-slate-500" 
+              className="flex-1 min-w-[160px] bg-transparent text-sm outline-none placeholder:text-slate-500"
             />
-            
+
             <div className="flex items-center gap-2 ml-auto">
               {ultimo && (
                 <span className="hidden xl:inline max-w-36 truncate text-[11px] text-slate-400">
                   Último: <b className="text-slate-200">{ultimo}</b>
                 </span>
               )}
-              
-              <button 
-                onClick={() => setCamara(true)} 
+
+              <button
+                onClick={() => setCamara(true)}
                 title="Escanear con la cámara del dispositivo"
                 className="flex items-center gap-1.5 rounded-full border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-emerald-400/50 hover:text-emerald-300"
               >
@@ -522,11 +543,11 @@ export function PosScreen({
               <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">Favoritos / Acceso rápido</p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
                 {favoritos.slice(0, 8).map((p, i) => (
-                  <button 
-                    key={p.id} 
+                  <button
+                    key={p.id}
                     onClick={() => agregar(p)}
                     className={cn(
-                      "group relative flex h-14 sm:h-16 flex-col justify-between rounded-xl border bg-gradient-to-br p-2 text-left text-xs sm:text-sm font-medium transition hover:-translate-y-0.5 active:scale-95", 
+                      "group relative flex h-14 sm:h-16 flex-col justify-between rounded-xl border bg-gradient-to-br p-2 text-left text-xs sm:text-sm font-medium transition hover:-translate-y-0.5 active:scale-95",
                       COLORES[i % COLORES.length]
                     )}
                   >
@@ -559,8 +580,8 @@ export function PosScreen({
           <div className="panel scroll-thin min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
               {lista.map((prod) => (
-                <button 
-                  key={prod.id} 
+                <button
+                  key={prod.id}
                   onClick={() => agregar(prod)}
                   className="group relative flex flex-col justify-between rounded-xl border border-white/5 bg-white/[0.03] p-2.5 sm:p-3 text-left transition hover:-translate-y-0.5 hover:border-emerald-400/40 active:scale-[0.97]"
                 >
@@ -584,11 +605,11 @@ export function PosScreen({
                       Stock: {textoStock(prod.stock, prod.unidad_venta)}
                     </span>
                   </span>
-                  
+
                   <div className="grid h-16 sm:h-20 place-items-center text-4xl sm:text-5xl transition group-hover:scale-110">
                     {prod.emoji}
                   </div>
-                  
+
                   <div className="mt-1">
                     <p className="text-xs sm:text-sm font-medium truncate">{prod.nombre}</p>
                     <p className="font-bold text-emerald-400 text-xs sm:text-sm">
@@ -689,15 +710,15 @@ export function PosScreen({
             {/* Selector de métodos de pago */}
             <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {pagosDisponibles.map(({ id, label, icon: Icon }) => (
-                <button 
-                  key={id} 
+                <button
+                  key={id}
                   onClick={() => setPago(id)}
                   className={cn(
                     "flex flex-col items-center gap-1 rounded-xl border p-2 text-[10px] font-semibold transition active:scale-95",
                     pago === id ? "border-emerald-400 bg-emerald-500/15 text-emerald-300" : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
                   )}
                 >
-                  <Icon className="size-3.5" /> 
+                  <Icon className="size-3.5" />
                   <span className="truncate">{label}</span>
                 </button>
               ))}
@@ -707,8 +728,8 @@ export function PosScreen({
           {/* Panel de cobro, cálculo de vuelto y botón de acción */}
           <div className="panel p-3 space-y-2.5">
             {pago === "cuenta_corriente" ? (
-              <select 
-                value={clienteId} 
+              <select
+                value={clienteId}
                 onChange={(e) => setClienteId(e.target.value)}
                 className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs outline-none focus:border-emerald-400 text-white"
               >
@@ -719,13 +740,13 @@ export function PosScreen({
               <div className="flex items-center justify-between gap-3">
                 <label className="flex-1 text-[11px] text-slate-400 font-medium">
                   Paga con:
-                  <input 
-                    value={recibido} 
+                  <input
+                    value={recibido}
                     onChange={(e) => setRecibido(e.target.value.replace(/[^\d.,]/g, ""))}
-                    disabled={pago !== "efectivo"} 
-                    placeholder="$0" 
+                    disabled={pago !== "efectivo"}
+                    placeholder="$0"
                     inputMode="decimal"
-                    className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-1.5 text-base font-bold text-white outline-none focus:border-emerald-400 disabled:opacity-40" 
+                    className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-1.5 text-base font-bold text-white outline-none focus:border-emerald-400 disabled:opacity-40"
                   />
                 </label>
                 <div className="pt-4 text-right">
@@ -863,9 +884,9 @@ export function PosScreen({
               </div>
             )}
 
-            <button 
+            <button
               type="button"
-              onClick={() => void cobrar()} 
+              onClick={() => void cobrar()}
               disabled={cobrando || emitiendoAfip}
               aria-busy={cobrando || emitiendoAfip}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-extrabold text-slate-950 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 text-sm shadow-lg shadow-emerald-500/20"
@@ -910,6 +931,7 @@ export function PosScreen({
           <ProductoFormModal
             producto={producto}
             categorias={categorias}
+            turnoAbierto={turnoAbierto}
             onClose={() => setEditandoId(null)}
             onSaved={() => router.refresh()}
           />

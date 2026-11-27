@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, Database, Pencil, Plus, Printer, Scale, Search, Star, Tag, TrendingUp, X } from "lucide-react";
+import { Camera, Database, PackagePlus, Pencil, Plus, Printer, Scale, Search, Star, Tag, TrendingUp, X } from "lucide-react";
 import { toast } from "sonner";
 import { actualizarProducto, aplicarAumentoCategoria, cargarDatosDemo } from "@/actions/productos";
 import { crearCategoria } from "@/actions/categorias";
@@ -10,6 +10,7 @@ import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { CameraScanner } from "@/components/barcode/camera-scanner";
 import { CategoriasModal } from "@/components/inventario/categorias-modal";
 import { EmojiPicker } from "@/components/inventario/emoji-picker";
+import { IngresoMercaderiaModal } from "@/components/inventario/ingreso-mercaderia-modal";
 import { ProductoFormModal } from "@/components/inventario/producto-form-modal";
 import { beepError, beepOk, buscarPorCodigo, imprimirEtiquetas, normalizarCodigo } from "@/lib/barcode";
 import { EMOJI_FALLBACK, EMOJI_POR_CATEGORIA, esPesable, normalizarNombreCategoria } from "@/lib/producto-ui";
@@ -209,11 +210,12 @@ function TipoBadge({ unidad }: { unidad: ProductoUI["unidad_venta"] }) {
   );
 }
 
-export function InventarioScreen({ productos, categorias, codigoInicial, ocultarCostos = false }: {
+export function InventarioScreen({ productos, categorias, codigoInicial, ocultarCostos = false, turnoAbierto = false }: {
   productos: ProductoUI[];
   categorias: CategoriaConUso[];
   codigoInicial?: string;
   ocultarCostos?: boolean;
+  turnoAbierto?: boolean;
 }) {
   const router = useRouter();
   const [pending, startT] = useTransition();
@@ -238,6 +240,9 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
 
   // Gestión de categorías (alta, renombrado, emoji y baja)
   const [gestionCats, setGestionCats] = useState(false);
+
+  // Modal de ingreso de mercadería / compra a proveedor vinculada a caja
+  const [ingresoMercaderia, setIngresoMercaderia] = useState(false);
 
   // Si se pasa un código inicial por querystring (desde el POS al no encontrar un producto),
   // el estado inicial del modal ya abre el alta precargada con ese código.
@@ -371,7 +376,7 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
     }
   }, [formTarget, productos, asignarCodigo]);
 
-  useBarcodeScanner(onScanInventario, { enabled: !camaraTarget && !emojiTarget && !formTarget && !gestionCats });
+  useBarcodeScanner(onScanInventario, { enabled: !camaraTarget && !emojiTarget && !formTarget && !gestionCats && !ingresoMercaderia });
 
   const input = "rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm outline-none focus:border-emerald-400";
 
@@ -398,6 +403,13 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
         </select>
         <button onClick={() => abrirAlta()} className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:brightness-110">
           <Plus className="size-4" /> Nuevo Producto
+        </button>
+        <button
+          onClick={() => setIngresoMercaderia(true)}
+          title="Ingresar mercadería o compra a proveedor y descontar automáticamente de la caja"
+          className="flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-sm font-semibold text-sky-200 hover:bg-sky-500/25"
+        >
+          <PackagePlus className="size-4 text-sky-300" /> Ingresar Mercadería
         </button>
         <button onClick={() => setGestionCats(true)} title="Crear, renombrar o eliminar categorías"
           className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/10">
@@ -556,7 +568,18 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
           categorias={categorias}
           codigoInicial={formTarget === "nuevo" ? codigoAlta : undefined}
           ocultarCostos={ocultarCostos}
+          turnoAbierto={turnoAbierto}
           onClose={() => setFormTarget(null)}
+          onSaved={() => router.refresh()}
+        />
+      )}
+
+      {ingresoMercaderia && (
+        <IngresoMercaderiaModal
+          productos={productos}
+          turnoAbierto={turnoAbierto}
+          ocultarCostos={ocultarCostos}
+          onClose={() => setIngresoMercaderia(false)}
           onSaved={() => router.refresh()}
         />
       )}

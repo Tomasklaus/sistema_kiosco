@@ -6,7 +6,7 @@ import { ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, ClipboardList, Lock, M
 import { toast } from "sonner";
 import { abrirTurno, cerrarTurno, registrarEgreso, registrarEgresoConStock } from "@/actions/caja";
 import { BitacoraModal } from "@/components/caja/bitacora-modal";
-import { METODOS_EGRESO, MOTIVOS_STOCK, aporteEfectivo, clasesMetodoEgreso, etiquetaMetodoEgreso, normalizarMetodoEgreso, type MetodoEgreso } from "@/lib/bitacora";
+import { METODOS_EGRESO, MOTIVOS_STOCK, aporteDigital, aporteEfectivo, clasesMetodoEgreso, etiquetaMetodoEgreso, normalizarMetodoEgreso, type MetodoEgreso } from "@/lib/bitacora";
 import { puedeVerBitacora } from "@/lib/permisos";
 import { cn, formatARS, parseNumero, parseNumeroPositivo } from "@/lib/utils";
 import type {
@@ -38,28 +38,52 @@ export function CajaScreen({
   const [conteo, setConteo] = useState<Record<number, string>>({});
   const [gasto, setGasto] = useState(GASTO_VACIO);
   const [fondo, setFondo] = useState("");
+  const [saldoDigitalInicial, setSaldoDigitalInicial] = useState("");
   const guardandoGastoRef = useRef(false);
 
   const verBitacora = puedeVerBitacora(rol);
 
   const movs = useMemo(() => caja?.movimientos ?? [], [caja]);
-  const fondoInicial = caja?.turno.monto_inicial ?? 0;
+  const fondoInicial = Number(caja?.turno.monto_inicial ?? 0);
+  const digitalInicial = Number(caja?.turno.saldo_inicial_digital ?? 0);
 
   const k = useMemo(() => {
-    // Sólo el efectivo mueve los billetes de la caja: los cobros por Mercado
-    // Pago / tarjeta y los egresos por transferencia son movimientos del
-    // negocio que no entran al arqueo (migración 0011).
+    // Separación estricta de Efectivo físico vs. Saldo Digital (MP / Transferencia):
+    // - Efectivo esperado = efectivo inicial + ventas efectivo + ingresos efectivo - egresos efectivo
+    // - Saldo digital esperado = saldo inicial digital + ventas digitales + ingresos digitales - egresos digitales
     const sum = (f: (m: MovimientoCajaRow) => boolean) => movs.filter(f).reduce((a, m) => a + Number(m.monto), 0);
-    const efectivo = sum((m) => esIngreso(m) && normalizarMetodoEgreso(m.metodo_pago) === "efectivo");
-    const digital = sum((m) => esIngreso(m) && !esStock(m) && normalizarMetodoEgreso(m.metodo_pago) !== "efectivo");
-    const egresos = sum((m) => !esIngreso(m) && !esStock(m));
+
+    const ventasEfectivo = sum((m) => m.tipo === "ingreso_venta" && normalizarMetodoEgreso(m.metodo_pago) === "efectivo");
+    const otrosIngresosEfectivo = sum((m) => esIngreso(m) && m.tipo !== "ingreso_venta" && normalizarMetodoEgreso(m.metodo_pago) === "efectivo");
+    const efectivo = ventasEfectivo + otrosIngresosEfectivo;
     const egresosEfectivo = sum((m) => !esIngreso(m) && !esStock(m) && normalizarMetodoEgreso(m.metodo_pago) === "efectivo");
+
+    const ventasDigitales = sum((m) => m.tipo === "ingreso_venta" && !esStock(m) && normalizarMetodoEgreso(m.metodo_pago) !== "efectivo");
+    const otrosIngresosDigitales = sum((m) => esIngreso(m) && m.tipo !== "ingreso_venta" && !esStock(m) && normalizarMetodoEgreso(m.metodo_pago) !== "efectivo");
+    const digital = ventasDigitales + otrosIngresosDigitales;
     const egresosDigital = sum((m) => !esIngreso(m) && !esStock(m) && normalizarMetodoEgreso(m.metodo_pago) !== "efectivo");
+
+    const egresos = egresosEfectivo + egresosDigital;
     const netoDigital = digital - egresosDigital;
-    // Misma cuenta que cerrar_turno: fondo + ingresos en efectivo − egresos en efectivo.
+
     const esperado = fondoInicial + movs.reduce((a, m) => a + aporteEfectivo(m.tipo, m.metodo_pago, Number(m.monto)), 0);
-    return { efectivo, digital, egresos, egresosEfectivo, egresosDigital, netoDigital, esperado };
-  }, [movs, fondoInicial]);
+    const digitalEsperado = digitalInicial + movs.reduce((a, m) => a + aporteDigital(m.tipo, m.metodo_pago, Number(m.monto)), 0);
+
+    return {
+      ventasEfectivo,
+      otrosIngresosEfectivo,
+      efectivo,
+      ventasDigitales,
+      otrosIngresosDigitales,
+      digital,
+      egresos,
+      egresosEfectivo,
+      egresosDigital,
+      netoDigital,
+      esperado,
+      digitalEsperado,
+    };
+  }, [movs, fondoInicial, digitalInicial]);
 
 
   const contado = BILLETES.reduce((a, b) => a + b * (parseNumeroPositivo(conteo[b] ?? "")), 0);
@@ -68,16 +92,52 @@ export function CajaScreen({
 
   if (!caja) {
     return (
-      <div className="grid h-full place-items-center">
-        <div className="panel w-full max-w-sm space-y-4 p-6 text-center">
+      <div className="grid h-full place-items-center p-4">
+        <div className="panel w-full max-w-md space-y-4 p-6 text-center">
           <Lock className="mx-auto size-10 text-emerald-400" />
-          <h2 className="text-xl font-bold">Caja cerrada</h2>
-          <input value={fondo} onChange={(e) => setFondo(e.target.value.replace(/[^\d.,]/g, ""))} inputMode="decimal" placeholder="Fondo inicial (ej: 10000)" className={cn(input, "w-full text-center")} />
+          <div>
+            <h2 className="text-xl font-bold">Caja cerrada</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Ingresá el efectivo físico en cajón y, opcionalmente, el saldo inicial en Mercado Pago / cuenta digital.
+            </p>
+          </div>
+
+          <div className="space-y-3 text-left">
+            <label className="block text-xs font-semibold text-slate-300">
+              <span className="flex items-center gap-1.5 text-emerald-300">
+                <Banknote className="size-4" /> Efectivo inicial en caja ($)
+              </span>
+              <input
+                value={fondo}
+                onChange={(e) => setFondo(e.target.value.replace(/[^\d.,]/g, ""))}
+                inputMode="decimal"
+                placeholder="Ej: 10000"
+                className={cn(input, "mt-1 w-full text-base")}
+              />
+            </label>
+
+            <label className="block text-xs font-semibold text-slate-300">
+              <span className="flex items-center gap-1.5 text-sky-300">
+                <Smartphone className="size-4" /> Saldo inicial digital — Mercado Pago / Transf. (opcional)
+              </span>
+              <input
+                value={saldoDigitalInicial}
+                onChange={(e) => setSaldoDigitalInicial(e.target.value.replace(/[^\d.,]/g, ""))}
+                inputMode="decimal"
+                placeholder="0 (opcional, ej: 25000)"
+                className={cn(input, "mt-1 w-full text-base focus:border-sky-400")}
+              />
+            </label>
+          </div>
+
           <button disabled={pending}
             onClick={() => start(async () => {
-              const r = await abrirTurno(parseNumeroPositivo(fondo));
+              const r = await abrirTurno(
+                parseNumeroPositivo(fondo),
+                parseNumeroPositivo(saldoDigitalInicial),
+              );
               if (!r.ok) return toast.error(r.error);
-              toast.success("Turno abierto"); router.refresh();
+              toast.success("Turno de caja abierto"); router.refresh();
             })}
             className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-bold text-slate-950 disabled:opacity-50">
             Abrir turno
@@ -137,25 +197,25 @@ export function CajaScreen({
 
   const kpis = [
     {
-      t: "Fondo Inicial",
+      t: "Saldos Iniciales",
       v: fondoInicial,
-      sub: "Efectivo al abrir turno",
+      sub: `Efectivo: ${formatARS(fondoInicial)} · Digital (MP): ${formatARS(digitalInicial)}`,
       c: "from-slate-500/25 to-slate-500/5 border-slate-400/20 text-slate-200",
     },
     {
-      t: "Efectivo (Ventas / Egresos)",
+      t: "Ingresos Efectivo",
       v: k.efectivo,
-      sub: `Egresos efvo.: −${formatARS(k.egresosEfectivo)}`,
+      sub: `Ventas: +${formatARS(k.ventasEfectivo)} · Otros: +${formatARS(k.otrosIngresosEfectivo)} · Egresos: −${formatARS(k.egresosEfectivo)}`,
       c: "from-emerald-500/25 to-emerald-500/5 border-emerald-400/30 text-emerald-300",
     },
     {
-      t: "Transf. / Mercado Pago",
+      t: "Ingresos Digitales (MP/Transf.)",
       v: k.digital,
-      sub: `Egresos digital: −${formatARS(k.egresosDigital)} · Neto: ${formatARS(k.netoDigital)}`,
+      sub: `Ventas: +${formatARS(k.ventasDigitales)} · Otros: +${formatARS(k.otrosIngresosDigitales)} · Egresos: −${formatARS(k.egresosDigital)}`,
       c: "from-sky-500/25 to-sky-500/5 border-sky-400/30 text-sky-300",
     },
     {
-      t: "Egresos Totales",
+      t: "Egresos del Turno",
       v: k.egresos,
       sub: `${formatARS(k.egresosEfectivo)} efvo. · ${formatARS(k.egresosDigital)} transf./MP`,
       c: "from-red-500/25 to-red-500/5 border-red-400/30 text-red-300",
@@ -184,16 +244,17 @@ export function CajaScreen({
             </p>
             <p className="glow-total text-3xl sm:text-4xl font-extrabold">{formatARS(k.esperado)}</p>
             <p className="text-[11px] text-slate-400">
-              Fondo ({formatARS(fondoInicial)}) + ventas efvo. ({formatARS(k.efectivo)}) − egresos efvo. ({formatARS(k.egresosEfectivo)})
+              Inicial ({formatARS(fondoInicial)}) + ventas efvo. ({formatARS(k.ventasEfectivo)})
+              {k.otrosIngresosEfectivo > 0 ? ` + ingresos efvo. (${formatARS(k.otrosIngresosEfectivo)})` : ""} − egresos efvo. ({formatARS(k.egresosEfectivo)})
             </p>
           </div>
           <div className="rounded-xl border border-sky-400/25 bg-sky-400/5 px-3.5 py-2.5 text-xs">
             <p className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-sky-300">
-              <Smartphone className="size-3.5" /> Cobros digitales (Transf. / MP / Tarjeta)
+              <Smartphone className="size-3.5" /> Saldo digital esperado (MP / Transferencia)
             </p>
-            <p className="mt-0.5 text-lg font-extrabold text-sky-200">{formatARS(k.netoDigital)}</p>
+            <p className="mt-0.5 text-lg font-extrabold text-sky-200">{formatARS(k.digitalEsperado)}</p>
             <p className="text-[10px] text-slate-400">
-              +{formatARS(k.digital)} cobros − {formatARS(k.egresosDigital)} pagos · No se suma a los billetes
+              Inicial ({formatARS(digitalInicial)}) + ventas/ingresos dig. ({formatARS(k.digital)}) − egresos dig. ({formatARS(k.egresosDigital)})
             </p>
           </div>
         </div>
@@ -294,10 +355,13 @@ export function CajaScreen({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/5 p-3 text-xs space-y-1">
               <p className="font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
-                <Banknote className="size-4" /> Arqueo de Efectivo Físico
+                <Banknote className="size-4" /> Efectivo Esperado (Caja Física)
               </p>
-              <div className="flex justify-between text-slate-300"><span>Fondo inicial:</span><b>{formatARS(fondoInicial)}</b></div>
-              <div className="flex justify-between text-emerald-300"><span>+ Ventas en efectivo:</span><b>+{formatARS(k.efectivo)}</b></div>
+              <div className="flex justify-between text-slate-300"><span>Efectivo inicial:</span><b>{formatARS(fondoInicial)}</b></div>
+              <div className="flex justify-between text-emerald-300"><span>+ Ventas en efectivo:</span><b>+{formatARS(k.ventasEfectivo)}</b></div>
+              {k.otrosIngresosEfectivo > 0 && (
+                <div className="flex justify-between text-emerald-300"><span>+ Ingresos en efectivo:</span><b>+{formatARS(k.otrosIngresosEfectivo)}</b></div>
+              )}
               <div className="flex justify-between text-red-300"><span>− Egresos en efectivo:</span><b>−{formatARS(k.egresosEfectivo)}</b></div>
               <div className="flex justify-between border-t border-white/10 pt-1 text-sm font-extrabold text-white">
                 <span>Efectivo esperado en cajón:</span><span>{formatARS(k.esperado)}</span>
@@ -305,14 +369,18 @@ export function CajaScreen({
             </div>
             <div className="rounded-xl border border-sky-400/30 bg-sky-400/5 p-3 text-xs space-y-1">
               <p className="font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
-                <Smartphone className="size-4" /> Transferencia / Mercado Pago (No entra al conteo)
+                <Smartphone className="size-4" /> Saldo Digital Esperado (MP / Transferencia)
               </p>
-              <div className="flex justify-between text-sky-200"><span>+ Cobros digitales:</span><b>+{formatARS(k.digital)}</b></div>
-              <div className="flex justify-between text-red-300"><span>− Egresos por transf. / MP:</span><b>−{formatARS(k.egresosDigital)}</b></div>
+              <div className="flex justify-between text-slate-300"><span>Saldo inicial digital:</span><b>{formatARS(digitalInicial)}</b></div>
+              <div className="flex justify-between text-sky-200"><span>+ Ventas digitales:</span><b>+{formatARS(k.ventasDigitales)}</b></div>
+              {k.otrosIngresosDigitales > 0 && (
+                <div className="flex justify-between text-sky-200"><span>+ Ingresos digitales:</span><b>+{formatARS(k.otrosIngresosDigitales)}</b></div>
+              )}
+              <div className="flex justify-between text-red-300"><span>− Egresos digitales (transf. / MP):</span><b>−{formatARS(k.egresosDigital)}</b></div>
               <div className="flex justify-between border-t border-white/10 pt-1 text-sm font-extrabold text-sky-200">
-                <span>Saldo digital del turno:</span><span>{formatARS(k.netoDigital)}</span>
+                <span>Saldo digital esperado:</span><span>{formatARS(k.digitalEsperado)}</span>
               </div>
-              <p className="text-[10px] text-slate-400 pt-0.5">Verificá este importe en tu cuenta de Mercado Pago / banco.</p>
+              <p className="text-[10px] text-slate-400 pt-0.5">Verificá este saldo en tu cuenta de Mercado Pago / banco.</p>
             </div>
           </div>
 
