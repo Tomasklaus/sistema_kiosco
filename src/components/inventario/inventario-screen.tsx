@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useCallback, useDeferredValue, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, Database, PackagePlus, Pencil, Plus, Printer, Scale, Search, Star, Tag, TrendingUp, X } from "lucide-react";
+import { Camera, Database, Loader2, PackagePlus, Pencil, Plus, Printer, Scale, Search, Star, Tag, TrendingUp, X } from "lucide-react";
 import { toast } from "sonner";
 import { actualizarProducto, aplicarAumentoCategoria, cargarDatosDemo } from "@/actions/productos";
 import { crearCategoria } from "@/actions/categorias";
@@ -166,7 +166,7 @@ function CodeCell({ id, value, onSave, onCamera }: {
   if (editing) {
     return (
       <span className="flex items-center gap-1">
-        <input autoFocus value={draft} data-scan-field={id} placeholder="Escaneá o escribí"
+        <input autoFocus value={draft} inputMode="numeric" data-scan-field={id} placeholder="Escaneá o escribí"
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => setTimeout(() => setEditing(false), 150)}
           onKeyDown={(e) => {
@@ -221,6 +221,7 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
   const [pending, startT] = useTransition();
   const start = (fn: () => Promise<unknown>) => startT(async () => { await fn(); });
   const [q, setQ] = useState("");
+  const deferredQ = useDeferredValue(q);
   const [soloBajo, setSoloBajo] = useState(false);
   const [soloPesables, setSoloPesables] = useState(false);
   const [cat, setCat] = useState("todas");
@@ -248,13 +249,16 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
   // el estado inicial del modal ya abre el alta precargada con ese código.
 
   // Se puede filtrar por categoría por id o por nombre (como llega desde el POS)
-  const lista = useMemo(() => productos.filter((p) => {
-    if (q && !`${p.nombre} ${p.codigo_barras ?? ""}`.toLowerCase().includes(q.toLowerCase())) return false;
-    if (soloBajo && p.stock > p.stock_minimo) return false;
-    if (soloPesables && !esPesable(p)) return false;
-    if (cat !== "todas" && p.categoria_id !== cat && (p.categoria ?? "").toLowerCase() !== cat.toLowerCase()) return false;
-    return true;
-  }), [productos, q, soloBajo, soloPesables, cat]);
+  const lista = useMemo(() => {
+    const term = deferredQ.trim().toLowerCase();
+    return productos.filter((p) => {
+      if (term && !`${p.nombre} ${p.codigo_barras ?? ""}`.toLowerCase().includes(term)) return false;
+      if (soloBajo && p.stock > p.stock_minimo) return false;
+      if (soloPesables && !esPesable(p)) return false;
+      if (cat !== "todas" && p.categoria_id !== cat && (p.categoria ?? "").toLowerCase() !== cat.toLowerCase()) return false;
+      return true;
+    });
+  }, [productos, deferredQ, soloBajo, soloPesables, cat]);
 
   const run = useCallback((fn: () => Promise<{ ok: boolean; error?: string }>, okMsg: string, after?: () => void) =>
     start(async () => {
@@ -378,69 +382,191 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
 
   useBarcodeScanner(onScanInventario, { enabled: !camaraTarget && !emojiTarget && !formTarget && !gestionCats && !ingresoMercaderia });
 
-  const input = "rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm outline-none focus:border-emerald-400";
+  const input = "min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-base sm:text-sm outline-none focus:border-emerald-400";
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="panel flex flex-wrap items-center gap-3 px-4 py-3">
-        <div className="flex min-w-60 flex-1 items-center gap-2 rounded-lg bg-black/30 px-3 py-2">
-          <Search className="size-4 text-slate-500" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o escanear código..." className="flex-1 bg-transparent text-sm outline-none" />
-          {q && <button onClick={() => setQ("")} className="text-slate-400 hover:text-white"><X className="size-3.5" /></button>}
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="panel flex flex-wrap items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3">
+        <div className="flex min-h-[44px] min-w-0 w-full sm:min-w-60 sm:w-auto flex-1 items-center gap-2 rounded-lg bg-black/30 px-3 py-2">
+          <Search className="size-4 shrink-0 text-slate-500" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o escanear código..." className="min-w-0 flex-1 bg-transparent text-base sm:text-sm outline-none" />
+          {q && (
+            <button onClick={() => setQ("")} aria-label="Limpiar búsqueda" className="grid min-h-[36px] min-w-[36px] place-items-center text-slate-400 hover:text-white">
+              <X className="size-4" />
+            </button>
+          )}
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
-          <input type="checkbox" checked={soloBajo} onChange={(e) => setSoloBajo(e.target.checked)} className="accent-emerald-500" />
-          Ver solo bajo stock
-        </label>
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-300"
-          title="Productos que se venden por kilo/gramos (fiambres, verduras)">
-          <input type="checkbox" checked={soloPesables} onChange={(e) => setSoloPesables(e.target.checked)} className="accent-emerald-500" />
-          <Scale className="size-3.5 text-emerald-400" /> Sólo pesables
-        </label>
-        <select value={cat} onChange={(e) => setCat(e.target.value)} className={input}>
-          <option value="todas">Todas las categorías</option>
-          {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-        </select>
-        <button onClick={() => abrirAlta()} className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:brightness-110">
-          <Plus className="size-4" /> Nuevo Producto
-        </button>
-        <button
-          onClick={() => setIngresoMercaderia(true)}
-          title="Ingresar mercadería o compra a proveedor y descontar automáticamente de la caja"
-          className="flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-sm font-semibold text-sky-200 hover:bg-sky-500/25"
-        >
-          <PackagePlus className="size-4 text-sky-300" /> Ingresar Mercadería
-        </button>
-        <button onClick={() => setGestionCats(true)} title="Crear, renombrar o eliminar categorías"
-          className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/10">
-          <Tag className="size-4 text-emerald-400" /> Categorías
-          <span className="rounded-full bg-black/40 px-1.5 text-[11px] text-slate-400">{categorias.length}</span>
-        </button>
-        {!ocultarCostos && (
-          <button onClick={() => setAumento((v) => !v)} className="flex items-center gap-1.5 rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:brightness-110">
-            <TrendingUp className="size-4" /> Aumento Masivo
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-xs sm:text-sm text-slate-300">
+            <input type="checkbox" checked={soloBajo} onChange={(e) => setSoloBajo(e.target.checked)} className="size-4 accent-emerald-500" />
+            Solo bajo stock
+          </label>
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-xs sm:text-sm text-slate-300"
+            title="Productos que se venden por kilo/gramos (fiambres, verduras)">
+            <input type="checkbox" checked={soloPesables} onChange={(e) => setSoloPesables(e.target.checked)} className="size-4 accent-emerald-500" />
+            <Scale className="size-3.5 text-emerald-400" /> Pesables
+          </label>
+          <select value={cat} onChange={(e) => setCat(e.target.value)} className={cn(input, "flex-1 sm:flex-initial")}>
+            <option value="todas">Todas las categorías</option>
+            {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+          </select>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <button onClick={() => abrirAlta()} className="flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:brightness-110">
+            <Plus className="size-4" /> Nuevo Producto
           </button>
-        )}
-        <button onClick={imprimirSeleccionadas} title="Imprimir etiquetas de códigos de barra para góndola" className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/10">
-          <Printer className="size-4 text-emerald-400" /> Etiquetas
-        </button>
+          <button
+            onClick={() => setIngresoMercaderia(true)}
+            title="Ingresar mercadería o compra a proveedor y descontar automáticamente de la caja"
+            className="flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs sm:text-sm font-semibold text-sky-200 hover:bg-sky-500/25"
+          >
+            <PackagePlus className="size-4 text-sky-300" /> Ingresar Mercadería
+          </button>
+          <button onClick={() => setGestionCats(true)} title="Crear, renombrar o eliminar categorías"
+            className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-200 hover:bg-white/10">
+            <Tag className="size-4 text-emerald-400" /> Categorías
+            <span className="rounded-full bg-black/40 px-1.5 text-[11px] text-slate-400">{categorias.length}</span>
+          </button>
+          {!ocultarCostos && (
+            <button onClick={() => setAumento((v) => !v)} className="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-orange-500 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-950 hover:brightness-110">
+              <TrendingUp className="size-4" /> Aumento Masivo
+            </button>
+          )}
+          <button onClick={imprimirSeleccionadas} title="Imprimir etiquetas de códigos de barra para góndola" className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-200 hover:bg-white/10">
+            <Printer className="size-4 text-emerald-400" /> Etiquetas
+          </button>
+          {pending && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300">
+              <Loader2 className="size-3.5 animate-spin" /> Guardando...
+            </span>
+          )}
+        </div>
       </div>
 
       {aumento && (
-        <div className="panel flex flex-wrap items-center gap-3 border-orange-400/30 px-4 py-3 text-sm">
-          <b className="text-orange-300">Aumento masivo</b>
-          <select value={aumCat || categorias[0]?.id || ""} onChange={(e) => setAumCat(e.target.value)} className={input}>
+        <div className="panel flex flex-wrap items-center gap-2.5 sm:gap-3 border-orange-400/30 px-4 py-3 text-sm">
+          <b className="text-orange-300 w-full sm:w-auto">Aumento masivo</b>
+          <select value={aumCat || categorias[0]?.id || ""} onChange={(e) => setAumCat(e.target.value)} className={cn(input, "flex-1 sm:flex-initial")}>
             {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
           </select>
-          <input value={pct} onChange={(e) => setPct(e.target.value.replace(/[^\d.,]/g, ""))} inputMode="decimal" className={cn(input, "w-20 text-right")} /> %
-          <button onClick={aplicar} disabled={pending} className="rounded-lg bg-orange-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50">Aplicar</button>
-          <button onClick={() => setAumento(false)} aria-label="Cerrar" className="ml-auto text-slate-500"><X className="size-4" /></button>
+          <div className="flex items-center gap-1.5">
+            <input value={pct} onChange={(e) => setPct(e.target.value.replace(/[^\d.,]/g, ""))} inputMode="decimal" className={cn(input, "w-20 text-right")} />
+            <span>%</span>
+          </div>
+          <button onClick={aplicar} disabled={pending} className="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-orange-500 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50">
+            {pending && <Loader2 className="size-4 animate-spin" />}
+            {pending ? "Aplicando..." : "Aplicar"}
+          </button>
+          <button onClick={() => setAumento(false)} aria-label="Cerrar" className="ml-auto grid min-h-[44px] min-w-[44px] place-items-center text-slate-500 hover:text-white"><X className="size-4" /></button>
         </div>
       )}
 
 
-      <div className="panel scroll-thin min-h-0 flex-1 overflow-auto">
-        <table className="w-full text-sm">
+      <div className="panel scroll-thin min-h-0 flex-1 overflow-y-auto md:overflow-auto">
+        {/* Vista móvil: tarjetas táctiles sin scroll horizontal */}
+        <div className="space-y-2.5 p-2.5 md:hidden">
+          {lista.map((p) => {
+            const margen = p.precio_venta ? ((p.precio_venta - p.precio_costo) / p.precio_venta) * 100 : 0;
+            const pesable = esPesable(p);
+            return (
+              <div key={p.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setEmojiTarget(p.id)}
+                    title="Cambiar emoji"
+                    className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-xl bg-black/30 text-2xl transition hover:bg-white/10"
+                  >
+                    {p.emoji}
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-semibold text-white leading-snug break-words">{p.nombre}</p>
+                      <button
+                        type="button"
+                        onClick={() => toggleFavorito(p)}
+                        aria-pressed={p.acceso_rapido}
+                        aria-label={p.acceso_rapido ? "Quitar de acceso rápido" : "Agregar a acceso rápido"}
+                        className={cn(
+                          "grid min-h-[44px] min-w-[44px] -mt-2 -mr-2 shrink-0 place-items-center rounded-lg transition",
+                          p.acceso_rapido ? "text-amber-300" : "text-slate-600 hover:text-slate-300"
+                        )}
+                      >
+                        <Star className={cn("size-4", p.acceso_rapido && "fill-amber-300")} />
+                      </button>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded-md bg-white/5 px-2 py-0.5 text-slate-300">
+                        {p.categoria ?? "Sin categoría"}
+                      </span>
+                      <TipoBadge unidad={p.unidad_venta} />
+                      <StockBadge stock={p.stock} min={p.stock_minimo} />
+                    </div>
+                  </div>
+                </div>
+
+                <div className={cn("grid gap-2 rounded-lg bg-black/25 px-3 py-2 text-xs", ocultarCostos ? "grid-cols-2" : "grid-cols-3")}>
+                  <div>
+                    <span className="block text-[10px] uppercase text-slate-500">Venta</span>
+                    <b className="text-sm font-bold text-emerald-400">
+                      {formatARS(p.precio_venta)}{pesable ? <span className="text-[10px]">/kg</span> : ""}
+                    </b>
+                  </div>
+                  {!ocultarCostos && (
+                    <div>
+                      <span className="block text-[10px] uppercase text-slate-500">Costo / Margen</span>
+                      <span className="font-medium text-slate-300">{formatARS(p.precio_costo)}</span>
+                      <span className={cn("ml-1 text-[11px] font-semibold", margen < 20 ? "text-amber-300" : "text-emerald-400")}>
+                        ({margen.toFixed(0)}%)
+                      </span>
+                    </div>
+                  )}
+                  <div className="text-right">
+                    <span className="block text-[10px] uppercase text-slate-500">Stock / Mín</span>
+                    <b className="text-slate-100">{formatCantidad(p.stock)}{pesable ? " kg" : ""}</b>
+                    <span className="text-slate-500"> / {formatCantidad(p.stock_minimo)}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCamaraTarget(p.id)}
+                    className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-left font-mono text-xs text-slate-300 hover:border-emerald-400/40"
+                  >
+                    <Camera className="size-4 shrink-0 text-emerald-400" />
+                    <span className="truncate">{p.codigo_barras ?? "Escanear código"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => abrirEdicion(p)}
+                    className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-4 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    <Pencil className="size-3.5" /> Editar
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {!lista.length && (
+            <div className="py-10 text-center text-sm text-slate-500">
+              {productos.length ? "Sin resultados" : (
+                <div className="space-y-3">
+                  <p>Todavía no tenés productos.</p>
+                  <button onClick={() => run(cargarDatosDemo, "Datos de ejemplo cargados")} disabled={pending}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-emerald-400/40 px-4 py-2 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50">
+                    {pending ? <Loader2 className="size-4 animate-spin" /> : <Database className="size-4" />}
+                    {pending ? "Cargando..." : "Cargar datos de ejemplo"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Vista escritorio: tabla completa */}
+        <table className="hidden w-full text-sm md:table">
           <thead className="sticky top-0 bg-[#131a2e] text-left text-[11px] uppercase tracking-wider text-slate-500">
             <tr>
               <th className="px-2 py-3 text-center" title="Acceso rápido en el POS">★</th>

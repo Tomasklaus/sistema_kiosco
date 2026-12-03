@@ -10,12 +10,11 @@ export default async function VentasPage({
 }: {
   searchParams: Promise<{ r?: string }>;
 }) {
-  const sesion = await obtenerSesion();
+  const [sesion, { r }] = await Promise.all([obtenerSesion(), searchParams]);
   if (!sesion?.activo) {
     redirect("/login");
   }
 
-  const { r } = await searchParams;
   const rango = (VALIDOS.includes(r as RangoVentasId) ? r : "hoy") as RangoVentasId;
   const data = await listarHistorialVentas(rango);
 

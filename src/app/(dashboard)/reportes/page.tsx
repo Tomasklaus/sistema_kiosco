@@ -7,12 +7,11 @@ import { redirect } from "next/navigation";
 const VALIDOS: RangoId[] = ["hoy", "ayer", "7d", "mes"];
 
 export default async function ReportesPage({ searchParams }: { searchParams: Promise<{ r?: string }> }) {
-  const sesion = await obtenerSesion();
+  const [sesion, { r }] = await Promise.all([obtenerSesion(), searchParams]);
   if (!sesion?.activo || !esGestionEquipo(sesion.rol)) {
     redirect("/pos");
   }
 
-  const { r } = await searchParams;
   const rango = (VALIDOS.includes(r as RangoId) ? r : "hoy") as RangoId;
   return <ReportesScreen data={await obtenerReporte(rango)} rango={rango} />;
 }

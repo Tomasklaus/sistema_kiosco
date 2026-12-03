@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Banknote, Camera, Clock, Link2, Save, Smartphone, Smile, Sparkles, Trash2, Truck, X } from "lucide-react";
+import { AlertTriangle, Banknote, Camera, Clock, Link2, Loader2, Save, Smartphone, Smile, Sparkles, Trash2, Truck, X } from "lucide-react";
 import { toast } from "sonner";
 import { actualizarProducto, crearProducto, eliminarProducto, registrarCompraMercaderia } from "@/actions/productos";
 import { crearCategoria } from "@/actions/categorias";
@@ -40,7 +40,7 @@ export function formDesdeProducto(p: ProductoUI | null, codigoInicial = ""): For
   };
 }
 
-const inputCls = "w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm outline-none focus:border-emerald-400";
+const inputCls = "min-h-[44px] w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-base sm:text-sm outline-none focus:border-emerald-400";
 
 /** Valor centinela del `<select>` de categoría para dar de alta una nueva. */
 const NUEVA_CATEGORIA = "__nueva__";
@@ -59,6 +59,7 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
   const editando = Boolean(producto?.id);
   const [form, setForm] = useState<FormProducto>(() => formDesdeProducto(producto ?? null, codigoInicial));
   const [guardando, setGuardando] = useState(false);
+  const [borrando, setBorrando] = useState(false);
   const [emojis, setEmojis] = useState(false);
   const [camara, setCamara] = useState(false);
   const [borrar, setBorrar] = useState(false);
@@ -250,14 +251,17 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
   };
 
   const confirmarBorrado = async () => {
-    if (!producto || guardando) return;
-    setGuardando(true);
-    const r = await eliminarProducto(producto.id);
-    setGuardando(false);
-    if (!r.ok) return toast.error(r.error ?? "No se pudo dar de baja");
-    toast.success("Producto dado de baja");
-    onSaved?.("Producto dado de baja");
-    onClose();
+    if (!producto || guardando || borrando) return;
+    setBorrando(true);
+    try {
+      const r = await eliminarProducto(producto.id);
+      if (!r.ok) return toast.error(r.error ?? "No se pudo dar de baja");
+      toast.success("Producto dado de baja");
+      onSaved?.("Producto dado de baja");
+      onClose();
+    } finally {
+      setBorrando(false);
+    }
   };
 
   const autogenerarCodigo = () => {
@@ -268,27 +272,27 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
 
   return (
     <>
-      <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm"
+      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
         role="dialog" aria-label={editando ? "Editar producto" : "Nuevo producto"}>
-        <div className="panel pop my-auto w-full max-w-lg">
-          <div className="flex items-center justify-between border-b border-white/5 px-4 py-3">
+        <div className="panel pop flex max-h-[95dvh] sm:max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl rounded-b-none sm:rounded-2xl">
+          <div className="flex shrink-0 items-center justify-between border-b border-white/5 px-4 py-3">
             <div className="min-w-0">
               <p className="text-sm font-semibold">{editando ? "Editar producto" : "Nuevo producto"}</p>
               <p className="truncate text-xs text-slate-500">{form.nombre || "Completá los datos del producto"}</p>
             </div>
-            <button onClick={onClose} aria-label="Cerrar" className="text-slate-400 hover:text-white"><X className="size-5" /></button>
+            <button onClick={onClose} aria-label="Cerrar" className="grid min-h-[44px] min-w-[44px] place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"><X className="size-5" /></button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-6">
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-6">
             {/* Código + cámara + generador */}
             <div className="relative col-span-2 flex items-center sm:col-span-6">
-              <input placeholder="Código de barras" value={form.codigo}
-                onChange={(e) => set({ codigo: e.target.value })} className={cn(inputCls, "pr-16 font-mono")} />
-              <div className="absolute right-1 flex items-center gap-1">
-                <button type="button" onClick={() => setCamara(true)} title="Escanear con cámara"
-                  className="rounded p-1 text-slate-400 hover:text-emerald-300"><Camera className="size-4" /></button>
-                <button type="button" onClick={autogenerarCodigo} title="Generar código interno (EAN-13)"
-                  className="rounded p-1 text-slate-400 hover:text-amber-300"><Sparkles className="size-4" /></button>
+              <input placeholder="Código de barras" value={form.codigo} inputMode="numeric"
+                onChange={(e) => set({ codigo: e.target.value })} className={cn(inputCls, "pr-24 font-mono")} />
+              <div className="absolute right-1 flex items-center gap-0.5">
+                <button type="button" onClick={() => setCamara(true)} title="Escanear con cámara" aria-label="Escanear con cámara"
+                  className="grid min-h-[40px] min-w-[40px] place-items-center rounded-md text-slate-400 hover:bg-white/10 hover:text-emerald-300"><Camera className="size-4" /></button>
+                <button type="button" onClick={autogenerarCodigo} title="Generar código interno (EAN-13)" aria-label="Generar código interno"
+                  className="grid min-h-[40px] min-w-[40px] place-items-center rounded-md text-slate-400 hover:bg-white/10 hover:text-amber-300"><Sparkles className="size-4" /></button>
               </div>
             </div>
 
@@ -305,31 +309,31 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
               <label className="col-span-1 text-[11px] font-medium text-slate-400">
                 Costo ($)
                 <input placeholder="0" value={form.costo} inputMode="decimal"
-                  onChange={(e) => set({ costo: e.target.value.replace(/[^\d.]/g, "") })}
+                  onChange={(e) => set({ costo: e.target.value.replace(/[^\d.,]/g, "") })}
                   className={cn(inputCls, "mt-1")} />
               </label>
             )}
             <label className={cn("col-span-1 text-[11px] font-medium text-slate-400", ocultarCostos && "col-span-2 sm:col-span-3")}>
               {pesable ? "Precio por Kg ($)" : "Venta ($)"}
               <input placeholder="0" value={form.venta} inputMode="decimal"
-                onChange={(e) => set({ venta: e.target.value.replace(/[^\d.]/g, "") })}
+                onChange={(e) => set({ venta: e.target.value.replace(/[^\d.,]/g, "") })}
                 className={cn(inputCls, "mt-1")} />
             </label>
             <label className="col-span-1 text-[11px] font-medium text-slate-400">
               {pesable ? "Stock actual (Kg)" : "Stock"}
-              <input placeholder="0" value={form.stock} inputMode="decimal"
-                onChange={(e) => set({ stock: e.target.value.replace(/[^\d.]/g, "") })}
+              <input placeholder="0" value={form.stock} inputMode={pesable ? "decimal" : "numeric"}
+                onChange={(e) => set({ stock: pesable ? e.target.value.replace(/[^\d.,]/g, "") : e.target.value.replace(/\D/g, "") })}
                 className={cn(inputCls, "mt-1")} />
             </label>
             <label className="col-span-1 text-[11px] font-medium text-slate-400">
               {pesable ? "Mínimo (Kg)" : "Mínimo"}
-              <input placeholder="5" value={form.minimo} inputMode="decimal"
-                onChange={(e) => set({ minimo: e.target.value.replace(/[^\d.]/g, "") })}
+              <input placeholder="5" value={form.minimo} inputMode={pesable ? "decimal" : "numeric"}
+                onChange={(e) => set({ minimo: pesable ? e.target.value.replace(/[^\d.,]/g, "") : e.target.value.replace(/\D/g, "") })}
                 className={cn(inputCls, "mt-1")} />
             </label>
 
             {/* Tipo de venta: por unidad (kiosco) o por peso (fiambres, verduras) */}
-            <div className="col-span-2">
+            <div className="col-span-2 sm:col-span-6">
               <p className="mb-1 text-[11px] font-medium text-slate-400">Tipo de venta</p>
               <div className="flex gap-2">
                 {([
@@ -339,7 +343,7 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
                   <button key={op.id} type="button" onClick={() => set({ unidad: op.id })}
                     aria-pressed={form.unidad === op.id}
                     className={cn(
-                      "flex-1 rounded-lg border px-3 py-2 text-left text-xs transition",
+                      "min-h-[44px] flex-1 rounded-lg border px-3 py-2 text-left text-xs transition",
                       form.unidad === op.id
                         ? "border-emerald-400 bg-emerald-400/10 text-emerald-200"
                         : "border-white/10 bg-black/20 text-slate-300 hover:bg-white/5"
@@ -442,7 +446,7 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
                               aria-pressed={activo}
                               onClick={() => setEstadoPagoCompra(op.id)}
                               className={cn(
-                                "rounded-lg border p-2 text-left text-[11px] font-semibold transition",
+                                "min-h-[44px] rounded-lg border p-2 text-left text-[11px] font-semibold transition",
                                 activo
                                   ? op.id === "efectivo"
                                     ? "border-emerald-400/60 bg-emerald-400/15 text-emerald-200"
@@ -536,9 +540,9 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
               </label>
             )}
 
-            <label className="col-span-2 flex cursor-pointer items-center gap-2 self-end rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-xs font-medium text-slate-300 sm:col-span-2">
+            <label className="col-span-2 flex min-h-[44px] cursor-pointer items-center gap-2 self-end rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-xs font-medium text-slate-300 sm:col-span-2">
               <input type="checkbox" checked={form.favorito} onChange={(e) => set({ favorito: e.target.checked })}
-                className="accent-emerald-500" />
+                className="size-4 accent-emerald-500" />
               Acceso rápido
             </label>
 
@@ -546,33 +550,35 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
               <div className="col-span-2 self-end text-right text-[11px] text-slate-400">
                 Margen
                 <p className={cn("text-sm font-semibold", margen < 20 ? "text-amber-300" : "text-emerald-400")}>
-                  {margen.toFixed(0)}% · {formatARS(Number(form.venta) || 0)}{pesable ? "/kg" : ""}
+                  {margen.toFixed(0)}% · {formatARS(parseNumeroPositivo(form.venta))}{pesable ? "/kg" : ""}
                 </p>
               </div>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-white/5 px-4 py-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-white/5 bg-[#11182c]/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
             {editando && (
               borrar ? (
-                <button onClick={confirmarBorrado} disabled={guardando}
-                  className="flex items-center gap-1.5 rounded-lg bg-red-500 px-3 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50">
-                  <Trash2 className="size-3.5" /> Confirmar baja
+                <button onClick={confirmarBorrado} disabled={guardando || borrando}
+                  className="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-red-500 px-3 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50">
+                  {borrando ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                  {borrando ? "Dando de baja..." : "Confirmar baja"}
                 </button>
               ) : (
-                <button onClick={() => setBorrar(true)} disabled={guardando} title="Dar de baja el producto (conserva las ventas)"
-                  className="flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/10 disabled:opacity-50">
+                <button onClick={() => setBorrar(true)} disabled={guardando || borrando} title="Dar de baja el producto (conserva las ventas)"
+                  className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/10 disabled:opacity-50">
                   <Trash2 className="size-3.5" /> Dar de baja
                 </button>
               )
             )}
             <div className="ml-auto flex items-center gap-2">
-              <button onClick={onClose} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10">
+              <button onClick={onClose} className="min-h-[44px] rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10">
                 Cancelar
               </button>
-              <button onClick={guardar} disabled={guardando}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50">
-                <Save className="size-4" /> {guardando ? "Guardando..." : editando ? "Guardar cambios" : "Crear producto"}
+              <button onClick={guardar} disabled={guardando || borrando}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50">
+                {guardando ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+                {guardando ? "Guardando..." : editando ? "Guardar cambios" : "Crear producto"}
               </button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 "use server";
 
+import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { calcularEstadoSuscripcion, type EstadoSuscripcion } from "@/lib/suscripcion";
 import type { RolUsuario } from "@/types";
@@ -25,12 +26,7 @@ export interface AlertaStock {
   stock_minimo: number;
 }
 
-/**
- * Devuelve null si no hay usuario autenticado o no existe perfil.
- * Si el perfil está desactivado, igual se devuelve la sesión con activo=false
- * para que el layout pueda bloquear el acceso.
- */
-export async function obtenerSesion(): Promise<Sesion | null> {
+const cargarSesionCached = cache(async (): Promise<Sesion | null> => {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
@@ -48,14 +44,21 @@ export async function obtenerSesion(): Promise<Sesion | null> {
 
   let subRow: { estado?: string | null; fecha_fin?: string | null } | null = null;
   if (tenantId) {
-    const { data: subTenant, error } = await supabase
-      .from("suscripciones")
-      .select("estado, fecha_fin")
-      .eq("tenant_id", tenantId)
-      .maybeSingle();
-    if (!error && subTenant) subRow = subTenant;
-  }
-  if (!subRow) {
+    const [subTenantRes, subUserRes] = await Promise.all([
+      supabase
+        .from("suscripciones")
+        .select("estado, fecha_fin")
+        .eq("tenant_id", tenantId)
+        .maybeSingle(),
+      supabase
+        .from("suscripciones")
+        .select("estado, fecha_fin")
+        .eq("usuario_id", user.id)
+        .maybeSingle(),
+    ]);
+    if (!subTenantRes.error && subTenantRes.data) subRow = subTenantRes.data;
+    else if (subUserRes.data) subRow = subUserRes.data;
+  } else {
     const { data: subUser } = await supabase
       .from("suscripciones")
       .select("estado, fecha_fin")
@@ -75,6 +78,15 @@ export async function obtenerSesion(): Promise<Sesion | null> {
     activo: data.activo !== false,
     suscripcion: calc,
   };
+});
+
+/**
+ * Devuelve null si no hay usuario autenticado o no existe perfil.
+ * Si el perfil está desactivado, igual se devuelve la sesión con activo=false
+ * para que el layout pueda bloquear el acceso.
+ */
+export async function obtenerSesion(): Promise<Sesion | null> {
+  return cargarSesionCached();
 }
 
 export async function alertasStock(): Promise<AlertaStock[]> {

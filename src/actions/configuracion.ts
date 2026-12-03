@@ -95,16 +95,24 @@ export async function obtenerConfiguracion() {
   // Buscamos la suscripción por tenant_id (o por usuario_id como fallback si aún no corrieron la migración 0012)
   let sub: Record<string, unknown> | null = null;
   if (tenantId) {
-    const { data: subTenant, error: errTenant } = await supabase
-      .from("suscripciones")
-      .select("*")
-      .eq("tenant_id", tenantId)
-      .maybeSingle();
-    if (!errTenant && subTenant) {
-      sub = subTenant as Record<string, unknown>;
+    const [subTenantRes, subUserRes] = await Promise.all([
+      supabase
+        .from("suscripciones")
+        .select("*")
+        .eq("tenant_id", tenantId)
+        .maybeSingle(),
+      supabase
+        .from("suscripciones")
+        .select("*")
+        .eq("usuario_id", user.id)
+        .maybeSingle(),
+    ]);
+    if (!subTenantRes.error && subTenantRes.data) {
+      sub = subTenantRes.data as Record<string, unknown>;
+    } else if (subUserRes.data) {
+      sub = subUserRes.data as Record<string, unknown>;
     }
-  }
-  if (!sub) {
+  } else {
     const { data: subUser } = await supabase
       .from("suscripciones")
       .select("*")

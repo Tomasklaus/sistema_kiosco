@@ -1,3 +1,4 @@
+import { cache } from "react";
 import Afip from "@afipsdk/afip.js";
 import { createClient } from "@/lib/supabase/server";
 import { createStrictAdminClient } from "@/lib/supabase/admin";
@@ -54,10 +55,7 @@ export function esErrorMigracionPendiente(error: { code?: string; message?: stri
   );
 }
 
-/**
- * Obtiene el usuario autenticado, su tenant y su rol dentro del comercio.
- */
-export async function obtenerContextoAfip(): Promise<ContextoAfip | null> {
+const cargarContextoAfipCached = cache(async (): Promise<ContextoAfip | null> => {
   const supabase = await createClient();
   const {
     data: { user },
@@ -79,6 +77,13 @@ export async function obtenerContextoAfip(): Promise<ContextoAfip | null> {
     rol: profile.rol as RolUsuario,
     negocioNombre: tenant?.nombre ?? "Mi Kiosco",
   };
+});
+
+/**
+ * Obtiene el usuario autenticado, su tenant y su rol dentro del comercio.
+ */
+export async function obtenerContextoAfip(): Promise<ContextoAfip | null> {
+  return cargarContextoAfipCached();
 }
 
 /**

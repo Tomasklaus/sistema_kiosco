@@ -13,6 +13,16 @@ export async function listarClientes(): Promise<ClienteConMovs[]> {
   return (data ?? []) as ClienteConMovs[];
 }
 
+export async function listarClientesBasico(): Promise<{ id: string; nombre: string }[]> {
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("clientes")
+    .select("id, nombre")
+    .eq("activo", true)
+    .order("nombre");
+  return (data ?? []) as { id: string; nombre: string }[];
+}
+
 export async function crearCliente(nombre: string, telefono: string): Promise<ActionResult> {
   const supabase = await createClient();
   const { error } = await supabase.from("clientes").insert({ nombre, telefono: telefono || null });

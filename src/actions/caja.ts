@@ -232,39 +232,44 @@ export async function obtenerBitacora(
   const nombreDe = (id: string) => nombres.get(id) ?? "Usuario";
   const filasBase = migrado ? (movs.data as unknown as MovRaw[]).map((m) => normalizarMov(m, nombreDe)) : [];
 
-  // Adjuntar estado fiscal AFIP/ARCA de las ventas (si la migración 0014 ya está aplicada)
+  // Adjuntar estado fiscal AFIP/ARCA e ingresos de stock en paralelo
   const ventaIds = [...new Set(filasBase.map((m) => m.venta_id).filter((id): id is string => Boolean(id)))];
+  const turnosDeEgresos = [...new Set(filasBase.filter((m) => m.tipo.startsWith("egreso")).map((m) => m.turno_id))].slice(0, 20);
+
+  const [afipRes, resultadosIngresos] = await Promise.all([
+    migrado && ventaIds.length
+      ? supabase
+          .from("ventas")
+          .select("id, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, afip_error")
+          .in("id", ventaIds)
+      : Promise.resolve({ data: null, error: null }),
+    migrado && turnosDeEgresos.length
+      ? Promise.all(
+          turnosDeEgresos.map((p_turno) => supabase.rpc("ingresos_stock_del_turno", { p_turno })),
+        )
+      : Promise.resolve([]),
+  ]);
+
   const afipPorVenta = new Map<string, MovimientoBitacora["afip"]>();
-  if (migrado && ventaIds.length) {
-    const { data: afipRows, error: afipErr } = await supabase
-      .from("ventas")
-      .select("id, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, afip_error")
-      .in("id", ventaIds);
-    if (!afipErr && Array.isArray(afipRows)) {
-      for (const r of afipRows as Array<Record<string, unknown>>) {
-        afipPorVenta.set(String(r.id), {
-          status: ((r.afip_status as AfipStatus | undefined) ?? "none") as AfipStatus,
-          tipo_comprobante: r.tipo_comprobante != null ? Number(r.tipo_comprobante) : null,
-          punto_venta: r.punto_venta != null ? Number(r.punto_venta) : null,
-          numero_comprobante: r.numero_comprobante != null ? Number(r.numero_comprobante) : null,
-          cae: (r.cae as string | null | undefined) ?? null,
-          error: (r.afip_error as string | null | undefined) ?? null,
-        });
-      }
+  if (!afipRes.error && Array.isArray(afipRes.data)) {
+    for (const r of afipRes.data as Array<Record<string, unknown>>) {
+      afipPorVenta.set(String(r.id), {
+        status: ((r.afip_status as AfipStatus | undefined) ?? "none") as AfipStatus,
+        tipo_comprobante: r.tipo_comprobante != null ? Number(r.tipo_comprobante) : null,
+        punto_venta: r.punto_venta != null ? Number(r.punto_venta) : null,
+        numero_comprobante: r.numero_comprobante != null ? Number(r.numero_comprobante) : null,
+        cae: (r.cae as string | null | undefined) ?? null,
+        error: (r.afip_error as string | null | undefined) ?? null,
+      });
     }
   }
   const filas = filasBase.map((m) => (m.venta_id ? { ...m, afip: afipPorVenta.get(m.venta_id) ?? null } : m));
+
   // Ingresos de stock de los turnos con egresos, para ofrecer el vínculo
   // "este egreso vino con mercadería" (no escribe nada hasta confirmarlo).
-  const turnosDeEgresos = [...new Set(filas.filter((m) => m.tipo.startsWith("egreso")).map((m) => m.turno_id))].slice(0, 20);
   const ingresos: IngresoStockRow[] = [];
-  if (migrado && turnosDeEgresos.length) {
-    const resultados = await Promise.all(
-      turnosDeEgresos.map((p_turno) => supabase.rpc("ingresos_stock_del_turno", { p_turno })),
-    );
-    for (const r of resultados) {
-      if (Array.isArray(r.data)) ingresos.push(...(r.data as unknown as IngresoStockRow[]));
-    }
+  for (const r of resultadosIngresos) {
+    if (Array.isArray(r.data)) ingresos.push(...(r.data as unknown as IngresoStockRow[]));
   }
 
   const esCaja = (t: string) => t.startsWith("ingreso") || t.startsWith("egreso");

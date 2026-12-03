@@ -168,9 +168,10 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
       const r = await anularVenta(venta, motivoAnulacion);
       if (!r.ok) {
         setAnulando(null);
-        alert(r.error ?? "No se pudo anular la venta");
+        toast.error(r.error ?? "No se pudo anular la venta");
         return;
       }
+      toast.success("Venta anulada y stock reintegrado");
       setAnulando(null);
       setMotivoAnulacion("");
       recargar(rango, operador);
@@ -210,48 +211,49 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
     }
   };
 
-  const select = "rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-400";
+  const select = "min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-sm sm:text-xs text-slate-200 outline-none focus:border-emerald-400";
   const chip = "rounded-xl bg-white/5 px-3 py-1.5";
   const chipTitulo = "text-[10px] uppercase tracking-wider text-slate-500";
 
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/70 p-2 backdrop-blur-sm sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/70 p-0 backdrop-blur-sm sm:p-4" onClick={onClose}>
       <div
-        className="mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0e1426] shadow-2xl"
+        className="mx-auto flex h-dvh sm:h-full w-full max-w-6xl flex-col overflow-hidden rounded-none sm:rounded-2xl border border-white/10 bg-[#0e1426] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <ClipboardList className="size-5 text-emerald-400" />
-            <div>
-              <h2 className="text-sm font-bold">Bitácora de movimientos</h2>
-              <p className="text-[11px] text-slate-500">Quién, cuándo, qué se movió y si el egreso vino con mercadería</p>
+          <div className="flex items-center gap-2 min-w-0">
+            <ClipboardList className="size-5 shrink-0 text-emerald-400" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold truncate">Bitácora de movimientos</h2>
+              <p className="text-[11px] text-slate-500 truncate">Quién, cuándo, qué se movió y si el egreso vino con mercadería</p>
             </div>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <button
               onClick={() => recargar(rango, operador)}
               disabled={cargando}
-              className="rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/10 disabled:opacity-50"
+              className="grid min-h-[44px] min-w-[44px] place-items-center rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/10 disabled:opacity-50"
               title="Actualizar"
+              aria-label="Actualizar"
             >
               <RefreshCw className={cn("size-4", cargando && "animate-spin")} />
             </button>
-            <button onClick={onClose} className="rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/10" title="Cerrar">
+            <button onClick={onClose} className="grid min-h-[44px] min-w-[44px] place-items-center rounded-lg border border-white/10 p-2 text-slate-300 hover:bg-white/10" title="Cerrar" aria-label="Cerrar">
               <X className="size-4" />
             </button>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-4 py-2.5">
-          <div className="flex gap-1 rounded-xl bg-white/5 p-1">
+          <div className="scroll-thin flex max-w-full gap-1 overflow-x-auto rounded-xl bg-white/5 p-1">
             {RANGOS.map((r) => (
               <button
                 key={r.id}
                 onClick={() => cambiarRango(r.id)}
                 className={cn(
-                  "rounded-lg px-2.5 py-1 text-xs transition",
+                  "min-h-[38px] shrink-0 rounded-lg px-3 py-1 text-xs transition",
                   rango === r.id ? "bg-emerald-500 font-semibold text-slate-950" : "text-slate-400 hover:text-white",
                 )}
               >
@@ -289,16 +291,21 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
             ))}
           </select>
 
-          <div className="relative ml-auto">
-            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-500" />
+          <div className="relative w-full sm:w-auto sm:ml-auto">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-500" />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Buscar producto, concepto u operador…"
-              className={cn(select, "w-56 pl-7 sm:w-72")}
+              className={cn(select, "w-full pl-8 sm:w-72")}
             />
           </div>
         </div>
+        {cargando && (
+          <div className="flex items-center gap-2 border-b border-emerald-500/20 bg-emerald-500/10 px-4 py-1.5 text-xs font-medium text-emerald-300">
+            <Loader2 className="size-3.5 animate-spin" /> Actualizando movimientos...
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2 border-b border-white/10 px-4 py-2.5 sm:grid-cols-4">
           <div className={chip}>
@@ -589,12 +596,12 @@ function FilaMovimiento({
                   type="button"
                   onClick={() => onVerTicket(m.venta_id!)}
                   disabled={abriendoTicketId === m.venta_id}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
                 >
                   {abriendoTicketId === m.venta_id ? (
-                    <Loader2 className="size-3 animate-spin" />
+                    <Loader2 className="size-3.5 animate-spin" />
                   ) : (
-                    <Printer className="size-3" />
+                    <Printer className="size-3.5" />
                   )}
                   {m.afip?.status === "authorized" ? "Ver Factura / QR" : "Ver Ticket X"}
                 </button>
@@ -604,36 +611,36 @@ function FilaMovimiento({
                     type="button"
                     onClick={() => onReintentarFactura(m.venta_id!)}
                     disabled={reintentandoVentaId === m.venta_id}
-                    className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
                   >
                     {reintentandoVentaId === m.venta_id ? (
-                      <Loader2 className="size-3 animate-spin" />
+                      <Loader2 className="size-3.5 animate-spin" />
                     ) : (
-                      <RefreshCw className="size-3" />
+                      <RefreshCw className="size-3.5" />
                     )}
                     Reintentar Factura
                   </button>
                 )}
 
                 {anulando === m.venta_id ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
                     <input
                       autoFocus
                       value={motivoAnulacion}
                       onChange={(e) => setMotivoAnulacion(e.target.value)}
                       placeholder="Motivo de la anulación"
-                      className={select}
+                      className={cn(select, "w-full sm:w-56")}
                     />
                     <button onClick={confirmarAnulacion} disabled={pending}
-                      className="inline-flex items-center gap-1 rounded-lg bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50">
-                      {pending && <Loader2 className="size-3 animate-spin" />} Confirmar anulación
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-red-500 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+                      {pending && <Loader2 className="size-3.5 animate-spin" />} Confirmar anulación
                     </button>
                     <button onClick={() => iniciarAnulacion("")}
-                      className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-slate-300">Cancelar</button>
+                      className="min-h-[44px] rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300">Cancelar</button>
                   </div>
                 ) : (
                   <button onClick={() => iniciarAnulacion(m.venta_id!)}
-                    className="rounded-lg border border-red-400/30 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/10">
+                    className="min-h-[44px] rounded-lg border border-red-400/30 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/10">
                     Anular venta (devuelve stock y reintegra el dinero)
                   </button>
                 )}
@@ -646,13 +653,27 @@ function FilaMovimiento({
   );
 }
 
-/** Tabla con los elementos movidos y su saldo. */
+/** Lista de elementos movidos: tarjetas en móvil y tabla en escritorio. */
 function ItemsMovidos({ items }: { items: ItemMovimiento[] | null | undefined }) {
   if (!items?.length) return null;
   return (
     <div>
-      <p className="mb-1 text-[11px] uppercase tracking-wider text-slate-500">Qué se movió</p>
-      <table className="w-full max-w-md text-left text-[11px]">
+      <p className="mb-1.5 text-[11px] uppercase tracking-wider text-slate-500">Qué se movió</p>
+      <div className="space-y-1.5 md:hidden">
+        {items.map((it, idx) => (
+          <div key={`${it.producto_id}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg border border-white/5 bg-black/25 px-2.5 py-2 text-xs">
+            <div className="min-w-0">
+              <p className="truncate font-medium text-slate-200">{it.nombre}</p>
+              <p className="text-[10px] text-slate-400">{etiquetaMotivo(it.motivo)}</p>
+            </div>
+            <span className={cn("shrink-0 font-mono font-semibold",
+              Number(it.cantidad) >= 0 ? "text-emerald-300" : "text-red-300")}>
+              {Number(it.cantidad) > 0 ? "+" : ""}{formatCantidad(Number(it.cantidad))}
+            </span>
+          </div>
+        ))}
+      </div>
+      <table className="hidden w-full max-w-md text-left text-[11px] md:table">
         <thead className="text-slate-500">
           <tr>
             <th className="py-0.5 font-medium">Elemento</th>
@@ -673,7 +694,7 @@ function ItemsMovidos({ items }: { items: ItemMovimiento[] | null | undefined })
           ))}
         </tbody>
       </table>
-      <p className="mt-1 text-[10px] text-slate-500">
+      <p className="mt-1.5 text-[10px] text-slate-500">
         Entradas: +{formatCantidad(unidadesEntrada(items))} · Salidas: −{formatCantidad(unidadesSalida(items))}
       </p>
     </div>

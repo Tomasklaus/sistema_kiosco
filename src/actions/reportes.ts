@@ -27,15 +27,16 @@ export async function obtenerReporte(rango: RangoId): Promise<ReporteData> {
   const supabase = await createClient();
   const { desde, hasta } = limites(rango);
 
-  const { data: ventas } = await supabase
-    .from("ventas").select("total, metodo_pago, created_at")
-    .eq("estado", "completada").gte("created_at", desde.toISOString()).lt("created_at", hasta.toISOString());
-
-  const { data: items } = await supabase
-    .from("venta_items")
-    .select("nombre_producto, cantidad, subtotal, precio_costo, ventas!inner(created_at, estado)")
-    .eq("ventas.estado", "completada")
-    .gte("ventas.created_at", desde.toISOString()).lt("ventas.created_at", hasta.toISOString());
+  const [{ data: ventas }, { data: items }] = await Promise.all([
+    supabase
+      .from("ventas").select("total, metodo_pago, created_at")
+      .eq("estado", "completada").gte("created_at", desde.toISOString()).lt("created_at", hasta.toISOString()),
+    supabase
+      .from("venta_items")
+      .select("nombre_producto, cantidad, subtotal, precio_costo, ventas!inner(created_at, estado)")
+      .eq("ventas.estado", "completada")
+      .gte("ventas.created_at", desde.toISOString()).lt("ventas.created_at", hasta.toISOString()),
+  ]);
 
   const horas = Array<number>(24).fill(0);
   const pagos: Record<MetodoPago, number> = { efectivo: 0, mercadopago: 0, tarjeta: 0, cuenta_corriente: 0 };

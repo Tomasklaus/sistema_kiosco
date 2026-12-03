@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, ClipboardList, Lock, MinusCircle, PlusCircle, Smartphone } from "lucide-react";
+import { ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, ClipboardList, Loader2, Lock, MinusCircle, PlusCircle, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { abrirTurno, cerrarTurno, registrarEgreso, registrarEgresoConStock } from "@/actions/caja";
 import { BitacoraModal } from "@/components/caja/bitacora-modal";
@@ -31,8 +31,11 @@ export function CajaScreen({
   bitacoraInicial?: BitacoraData | null;
 }) {
   const router = useRouter();
-  const [pending, startT] = useTransition();
-  const start = (fn: () => Promise<unknown>) => startT(async () => { await fn(); });
+  const [abriendoTurno, setAbriendoTurno] = useState(false);
+  const [guardandoGasto, setGuardandoGasto] = useState(false);
+  const [cerrandoTurno, setCerrandoTurno] = useState(false);
+  const abriendoTurnoRef = useRef(false);
+  const cerrandoTurnoRef = useRef(false);
   const [panel, setPanel] = useState<"none" | "arqueo" | "gasto">("none");
   const [bitacora, setBitacora] = useState(false);
   const [conteo, setConteo] = useState<Record<number, string>>({});
@@ -88,12 +91,32 @@ export function CajaScreen({
 
   const contado = BILLETES.reduce((a, b) => a + b * (parseNumeroPositivo(conteo[b] ?? "")), 0);
   const diff = contado - k.esperado;
-  const input = "rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm outline-none focus:border-emerald-400";
+  const input = "min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-base sm:text-sm outline-none focus:border-emerald-400";
+
+  const handleAbrirTurno = async () => {
+    if (abriendoTurno || abriendoTurnoRef.current) return;
+    abriendoTurnoRef.current = true;
+    setAbriendoTurno(true);
+    try {
+      const r = await abrirTurno(
+        parseNumeroPositivo(fondo),
+        parseNumeroPositivo(saldoDigitalInicial),
+      );
+      if (!r.ok) return toast.error(r.error);
+      toast.success("Turno de caja abierto");
+      router.refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo abrir el turno");
+    } finally {
+      abriendoTurnoRef.current = false;
+      setAbriendoTurno(false);
+    }
+  };
 
   if (!caja) {
     return (
-      <div className="grid h-full place-items-center p-4">
-        <div className="panel w-full max-w-md space-y-4 p-6 text-center">
+      <div className="grid h-full place-items-center p-3 sm:p-4">
+        <div className="panel w-full max-w-md space-y-4 p-5 sm:p-6 text-center">
           <Lock className="mx-auto size-10 text-emerald-400" />
           <div>
             <h2 className="text-xl font-bold">Caja cerrada</h2>
@@ -130,70 +153,82 @@ export function CajaScreen({
             </label>
           </div>
 
-          <button disabled={pending}
-            onClick={() => start(async () => {
-              const r = await abrirTurno(
-                parseNumeroPositivo(fondo),
-                parseNumeroPositivo(saldoDigitalInicial),
-              );
-              if (!r.ok) return toast.error(r.error);
-              toast.success("Turno de caja abierto"); router.refresh();
-            })}
-            className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-bold text-slate-950 disabled:opacity-50">
-            Abrir turno
+          <button
+            type="button"
+            disabled={abriendoTurno}
+            aria-busy={abriendoTurno}
+            onClick={() => void handleAbrirTurno()}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-bold text-slate-950 transition active:scale-[0.99] disabled:opacity-50"
+          >
+            {abriendoTurno && <Loader2 className="size-4 animate-spin" />}
+            {abriendoTurno ? "Abriendo turno..." : "Abrir turno"}
           </button>
         </div>
       </div>
     );
   }
 
-  const registrarGasto = () => {
-    if (pending || guardandoGastoRef.current) return;
+  const registrarGasto = async () => {
+    if (guardandoGasto || guardandoGastoRef.current) return;
     const monto = parseNumero(gasto.monto);
     if (!gasto.concepto || monto === null || monto <= 0) return toast.error("Completá concepto y monto");
     if (gasto.conStock && !gasto.detalle) {
       return toast.error("Indicá qué mercadería ingresó (producto y cantidad) o desmarcá el ingreso de stock");
     }
     guardandoGastoRef.current = true;
-    start(async () => {
-      try {
-        // Con ingreso de stock, el detalle queda además como línea de bitácora.
-        const r = gasto.conStock
-          ? await registrarEgresoConStock({
-              monto,
-              concepto: gasto.concepto,
-              detalle: gasto.detalle,
-              motivo: gasto.motivo,
-              referencia: gasto.referencia || null,
-              metodo_pago: gasto.metodo,
-            })
-          : await registrarEgreso(monto, gasto.concepto, {
-              detalle: gasto.detalle,
-              referencia: gasto.referencia || null,
-              metodo_pago: gasto.metodo,
-            });
-        if (!r.ok) return toast.error(r.error);
-        const comoSePago = gasto.metodo === "efectivo" ? "en efectivo" : "por transferencia / Mercado Pago";
-        toast.success(
-          gasto.conStock
-            ? `Gasto ${comoSePago} registrado y vinculado al ingreso de stock. Cargá los productos desde Inventario.`
-            : `Gasto ${comoSePago} registrado`,
-        );
-        setGasto(GASTO_VACIO);
-        setPanel("none");
-        router.refresh();
-      } finally {
-        guardandoGastoRef.current = false;
-      }
-    });
+    setGuardandoGasto(true);
+    try {
+      // Con ingreso de stock, el detalle queda además como línea de bitácora.
+      const r = gasto.conStock
+        ? await registrarEgresoConStock({
+            monto,
+            concepto: gasto.concepto,
+            detalle: gasto.detalle,
+            motivo: gasto.motivo,
+            referencia: gasto.referencia || null,
+            metodo_pago: gasto.metodo,
+          })
+        : await registrarEgreso(monto, gasto.concepto, {
+            detalle: gasto.detalle,
+            referencia: gasto.referencia || null,
+            metodo_pago: gasto.metodo,
+          });
+      if (!r.ok) return toast.error(r.error);
+      const comoSePago = gasto.metodo === "efectivo" ? "en efectivo" : "por transferencia / Mercado Pago";
+      toast.success(
+        gasto.conStock
+          ? `Gasto ${comoSePago} registrado y vinculado al ingreso de stock. Cargá los productos desde Inventario.`
+          : `Gasto ${comoSePago} registrado`,
+      );
+      setGasto(GASTO_VACIO);
+      setPanel("none");
+      router.refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo registrar el egreso");
+    } finally {
+      guardandoGastoRef.current = false;
+      setGuardandoGasto(false);
+    }
   };
 
-  const cerrar = () => start(async () => {
-    const r = await cerrarTurno(contado);
-    if (!r.ok) return toast.error(r.error);
-    toast.success(`Turno cerrado. Diferencia: ${formatARS(r.data?.diferencia ?? 0)}`);
-    setPanel("none"); setConteo({}); router.refresh();
-  });
+  const cerrar = async () => {
+    if (cerrandoTurno || cerrandoTurnoRef.current) return;
+    cerrandoTurnoRef.current = true;
+    setCerrandoTurno(true);
+    try {
+      const r = await cerrarTurno(contado);
+      if (!r.ok) return toast.error(r.error);
+      toast.success(`Turno cerrado. Diferencia: ${formatARS(r.data?.diferencia ?? 0)}`);
+      setPanel("none");
+      setConteo({});
+      router.refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo cerrar el turno");
+    } finally {
+      cerrandoTurnoRef.current = false;
+      setCerrandoTurno(false);
+    }
+  };
 
   const kpis = [
     {
@@ -261,16 +296,16 @@ export function CajaScreen({
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 w-full lg:w-auto">
           {verBitacora && (
             <button onClick={() => setBitacora(true)}
-              className="flex-1 sm:flex-initial flex items-center justify-center gap-2 rounded-xl border border-sky-400/30 bg-sky-400/10 px-4 py-2.5 text-xs sm:text-sm font-medium text-sky-200 hover:bg-sky-400/20 transition">
+              className="flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl border border-sky-400/30 bg-sky-400/10 px-4 py-2.5 text-xs sm:text-sm font-medium text-sky-200 hover:bg-sky-400/20 transition">
               <ClipboardList className="size-4" /> Bitácora
             </button>
           )}
           <button onClick={() => setPanel(panel === "gasto" ? "none" : "gasto")}
-            className="flex-1 sm:flex-initial flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs sm:text-sm font-medium hover:bg-white/10 transition">
+            className="flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs sm:text-sm font-medium hover:bg-white/10 transition">
             <MinusCircle className="size-4" /> Registrar Gasto
           </button>
           <button onClick={() => setPanel(panel === "arqueo" ? "none" : "arqueo")}
-            className="flex-1 sm:flex-initial flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 hover:brightness-110 transition">
+            className="flex min-h-[44px] w-full sm:w-auto sm:flex-initial items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 hover:brightness-110 transition">
             <Lock className="size-4" /> Arqueo / Cierre
           </button>
         </div>
@@ -278,13 +313,13 @@ export function CajaScreen({
 
       {panel === "gasto" && (
         <div className="panel space-y-3 border-red-400/30 p-4">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             <input placeholder="Concepto (ej: Pago proveedor Coca-Cola)" value={gasto.concepto}
-              onChange={(e) => setGasto({ ...gasto, concepto: e.target.value })} className={cn(input, "min-w-0 flex-1")} />
-            <input placeholder="Monto" value={gasto.monto} inputMode="decimal"
-              onChange={(e) => setGasto({ ...gasto, monto: e.target.value.replace(/[^\d.,]/g, "") })} className={cn(input, "w-36")} />
+              onChange={(e) => setGasto({ ...gasto, concepto: e.target.value })} className={cn(input, "sm:col-span-2 lg:col-span-1")} />
+            <input placeholder="Monto ($)" value={gasto.monto} inputMode="decimal"
+              onChange={(e) => setGasto({ ...gasto, monto: e.target.value.replace(/[^\d.,]/g, "") })} className={input} />
             <input placeholder="Nº comprobante (opcional)" value={gasto.referencia}
-              onChange={(e) => setGasto({ ...gasto, referencia: e.target.value })} className={cn(input, "w-56")} />
+              onChange={(e) => setGasto({ ...gasto, referencia: e.target.value })} className={input} />
           </div>
 
           <input placeholder="Especificación: proveedor, qué se pagó, observaciones…" value={gasto.detalle}
@@ -293,7 +328,7 @@ export function CajaScreen({
           {/* ¿De dónde salió la plata? (migración 0011) */}
           <div className="space-y-1.5">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Método de pago</p>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {METODOS_EGRESO.map((m) => {
                 const activo = gasto.metodo === m.id;
                 return (
@@ -301,7 +336,7 @@ export function CajaScreen({
                     onClick={() => setGasto({ ...gasto, metodo: m.id })}
                     title={m.detalle}
                     className={cn(
-                      "rounded-lg border px-3 py-2 text-left text-xs font-semibold transition",
+                      "min-h-[44px] rounded-lg border px-3 py-2 text-left text-xs font-semibold transition",
                       activo
                         ? m.id === "efectivo"
                           ? "border-emerald-400/50 bg-emerald-400/10 text-emerald-200"
@@ -317,7 +352,7 @@ export function CajaScreen({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-200">
+            <label className="flex min-h-[44px] flex-1 sm:flex-initial items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-200">
               <input type="checkbox" checked={gasto.conStock}
                 onChange={(e) => setGasto({ ...gasto, conStock: e.target.checked })}
                 className="size-4 accent-emerald-500" />
@@ -325,15 +360,21 @@ export function CajaScreen({
             </label>
             {gasto.conStock && (
               <select value={gasto.motivo} onChange={(e) => setGasto({ ...gasto, motivo: e.target.value })}
-                className={cn(input, "text-xs")}>
+                className={cn(input, "w-full sm:w-auto text-xs")}>
                 {MOTIVOS_STOCK.filter((m) => m.ingreso).map((m) => (
                   <option key={m.id} value={m.id}>{m.label}</option>
                 ))}
               </select>
             )}
-            <button onClick={registrarGasto} disabled={pending}
-              className="ml-auto rounded-lg bg-red-500 px-5 py-2 text-sm font-semibold text-white disabled:opacity-50">
-              Registrar egreso
+            <button
+              type="button"
+              onClick={() => void registrarGasto()}
+              disabled={guardandoGasto}
+              aria-busy={guardandoGasto}
+              className="flex min-h-[44px] w-full sm:w-auto sm:ml-auto items-center justify-center gap-2 rounded-lg bg-red-500 px-5 py-2.5 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-50"
+            >
+              {guardandoGasto && <Loader2 className="size-4 animate-spin" />}
+              {guardandoGasto ? "Registrando egreso..." : "Registrar egreso"}
             </button>
           </div>
           {gasto.conStock && (
@@ -351,7 +392,7 @@ export function CajaScreen({
       )}
 
       {panel === "arqueo" && (
-        <div className="panel border-emerald-400/30 p-5 space-y-4">
+        <div className="panel border-emerald-400/30 p-4 sm:p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="rounded-xl border border-emerald-400/30 bg-emerald-400/5 p-3 text-xs space-y-1">
               <p className="font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
@@ -386,30 +427,39 @@ export function CajaScreen({
 
           <div>
             <p className="mb-2 text-sm font-semibold">Contá únicamente los billetes físicos del cajón</p>
-            <div className="grid grid-cols-7 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
               {BILLETES.map((b) => (
-                <label key={b} className="text-center text-[11px] text-slate-400">
+                <label key={b} className="text-center text-xs font-medium text-slate-300">
                   {formatARS(b)}
-                  <input value={conteo[b] ?? ""} onChange={(e) => setConteo({ ...conteo, [b]: e.target.value.replace(/[^\d.,]/g, "") })}
-                    placeholder="0" inputMode="decimal" className={cn(input, "mt-1 w-full text-center")} />
+                  <input value={conteo[b] ?? ""} onChange={(e) => setConteo({ ...conteo, [b]: e.target.value.replace(/\D/g, "") })}
+                    placeholder="0" inputMode="numeric" className={cn(input, "mt-1 w-full text-center font-bold")} />
                 </label>
               ))}
             </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <p className="text-sm">Efectivo contado: <b>{formatARS(contado)}</b> · Diferencia de caja física:{" "}
+          <div className="sticky bottom-0 z-10 -mx-4 sm:-mx-5 -mb-4 sm:-mb-5 flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-white/10 bg-[#11182c]/95 px-4 sm:px-5 py-3 backdrop-blur">
+            <p className="text-xs sm:text-sm">Efectivo contado: <b>{formatARS(contado)}</b> · Diferencia física:{" "}
               <b className={diff === 0 ? "text-emerald-400" : diff > 0 ? "text-sky-300" : "text-red-400"}>{formatARS(diff)}</b></p>
-            <button onClick={cerrar} disabled={pending} className="rounded-lg bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Confirmar cierre</button>
+            <button
+              type="button"
+              onClick={() => void cerrar()}
+              disabled={cerrandoTurno}
+              aria-busy={cerrandoTurno}
+              className="flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:brightness-110 disabled:opacity-50"
+            >
+              {cerrandoTurno && <Loader2 className="size-4 animate-spin" />}
+              {cerrandoTurno ? "Cerrando turno..." : "Confirmar cierre"}
+            </button>
           </div>
         </div>
       )}
 
-      <div className="panel scroll-thin min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="panel scroll-thin min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-slate-400">Bitácora de movimientos</h2>
-        <ol className="relative space-y-1 border-l border-white/10 pl-6">
+        <ol className="relative space-y-1.5 border-l border-white/10 pl-5 sm:pl-6">
           {[...movs].reverse().map((m) => (
-            <li key={m.id} className="relative flex items-center justify-between rounded-lg px-3 py-2.5 hover:bg-white/[0.03]">
-              <span className="absolute -left-[34px] grid size-5 place-items-center rounded-full bg-[#0b1020]">
+            <li key={m.id} className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 rounded-lg px-2.5 sm:px-3 py-2.5 hover:bg-white/[0.03]">
+              <span className="absolute -left-[30px] sm:-left-[34px] top-3 sm:top-auto grid size-5 place-items-center rounded-full bg-[#0b1020]">
                 {esIngreso(m) ? (
                   <PlusCircle className="size-5 text-emerald-400" />
                 ) : esStock(m) ? (
@@ -418,13 +468,13 @@ export function CajaScreen({
                   <MinusCircle className="size-5 text-red-400" />
                 )}
               </span>
-              <div className="flex items-center gap-3 sm:gap-4">
-                <span suppressHydrationWarning className="w-[74px] shrink-0 font-mono text-[10px] leading-tight text-slate-500">
+              <div className="min-w-0 flex flex-wrap items-center gap-2 sm:gap-3">
+                <span suppressHydrationWarning className="shrink-0 font-mono text-[10px] leading-tight text-slate-500">
                   {new Date(m.created_at).toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit" })}
                   {" "}
                   {new Date(m.created_at).toLocaleTimeString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", hour: "2-digit", minute: "2-digit" })}
                 </span>
-                <span className="text-sm">{m.descripcion ?? m.tipo}</span>
+                <span className="text-sm font-medium break-words">{m.descripcion ?? m.tipo}</span>
                 {esStock(m) ? (
                   <span className="rounded border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
                     Ajuste de stock
@@ -444,9 +494,9 @@ export function CajaScreen({
                 )}
               </div>
               {esStock(m) ? (
-                <span className="text-xs font-medium text-slate-500">sin dinero</span>
+                <span className="text-xs font-medium text-slate-500 shrink-0">sin dinero</span>
               ) : (
-                <span className={cn("flex items-center gap-1 font-semibold", esIngreso(m) ? "text-emerald-400" : "text-red-400")}>
+                <span className={cn("flex items-center gap-1 font-semibold shrink-0 self-end sm:self-auto", esIngreso(m) ? "text-emerald-400" : "text-red-400")}>
                   {esIngreso(m) ? <ArrowUpCircle className="size-4" /> : <ArrowDownCircle className="size-4" />}
                   {esIngreso(m) ? "+" : "−"}{formatARS(Number(m.monto))}
                 </span>

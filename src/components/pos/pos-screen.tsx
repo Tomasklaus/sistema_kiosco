@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -21,7 +21,8 @@ import {
   Search,
   Trash2,
   Receipt,
-  Grid
+  Grid,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { registrarVenta } from "@/actions/ventas";
@@ -89,8 +90,8 @@ export function PosScreen({
   nombreNegocio?: string;
 }) {
   const router = useRouter();
-  const [pending, startT] = useTransition();
-  const start = (fn: () => Promise<unknown>) => startT(async () => { await fn(); });
+  const [abriendoTurno, setAbriendoTurno] = useState(false);
+  const abriendoTurnoRef = useRef(false);
   // Estado propio del cobro: la transición de React puede quedar "pendiente" por
   // un refresh de la página y trabar el botón sin motivos.
   const [cobrando, setCobrando] = useState(false);
@@ -98,6 +99,8 @@ export function PosScreen({
   const { add, setCantidad, remove, clear, total } = useCartStore();
   const items = useCartItems();
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const [categoriaFiltro, setCategoriaFiltro] = useState<string>("todas");
   const pagosDisponibles = useMemo(() => {
     const filtrados = PAGOS.filter((p) => metodosActivos[p.id] !== false);
     return filtrados.length ? filtrados : PAGOS;
@@ -138,12 +141,32 @@ export function PosScreen({
   const recibidoNum = parseNumeroPositivo(recibido);
   const vuelto = pago === "efectivo" ? Math.max(0, recibidoNum - totalVenta) : 0;
   const falta = recibidoNum < totalVenta;
-  const favoritos = productos.filter((p) => p.acceso_rapido);
+  const favoritos = useMemo(() => productos.filter((p) => p.acceso_rapido), [productos]);
+
+  const productosIndex = useMemo(
+    () =>
+      productos.map((p) => ({
+        prod: p,
+        search: `${p.nombre} ${p.codigo_barras ?? ""} ${p.categoria ?? ""}`.toLowerCase(),
+      })),
+    [productos],
+  );
 
   const lista = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? productos.filter((x) => x.nombre.toLowerCase().includes(q)) : productos;
-  }, [query, productos]);
+    const q = deferredQuery.trim().toLowerCase();
+    return productosIndex
+      .filter(({ prod, search }) => {
+        if (
+          categoriaFiltro !== "todas" &&
+          prod.categoria_id !== categoriaFiltro &&
+          (prod.categoria ?? "").toLowerCase() !== categoriaFiltro.toLowerCase()
+        ) {
+          return false;
+        }
+        return q ? search.includes(q) : true;
+      })
+      .map(({ prod }) => prod);
+  }, [deferredQuery, categoriaFiltro, productosIndex]);
 
   const agregar = useCallback((prod: ProductoUI, cant = 1) => {
     if (esPesable(prod)) {
@@ -420,10 +443,30 @@ export function PosScreen({
   }, [cobrar, turnoAbierto, pagosDisponibles, ticketModal]);
 
 
+  const handleAbrirTurno = async () => {
+    if (abriendoTurnoRef.current || abriendoTurno) return;
+    abriendoTurnoRef.current = true;
+    setAbriendoTurno(true);
+    try {
+      const r = await abrirTurno(
+        parseNumeroPositivo(fondo),
+        parseNumeroPositivo(fondoDigital),
+      );
+      if (!r.ok) return toast.error(r.error);
+      toast.success("Turno abierto");
+      router.refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "No se pudo abrir el turno");
+    } finally {
+      abriendoTurnoRef.current = false;
+      setAbriendoTurno(false);
+    }
+  };
+
   if (!turnoAbierto) {
     return (
-      <div className="grid h-full place-items-center py-10 px-4">
-        <div className="panel w-full max-w-md space-y-4 p-6 text-center">
+      <div className="grid h-full place-items-center py-6 px-3 sm:px-4">
+        <div className="panel w-full max-w-md space-y-4 p-5 sm:p-6 text-center">
           <Lock className="mx-auto size-10 text-emerald-400" />
           <h2 className="text-xl font-bold">No hay turno de caja abierto</h2>
           <p className="text-sm text-slate-400">
@@ -437,7 +480,7 @@ export function PosScreen({
                 onChange={(e) => setFondo(e.target.value.replace(/[^\d.,]/g, ""))}
                 placeholder="Ej: 10000"
                 inputMode="decimal"
-                className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-base outline-none focus:border-emerald-400"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2.5 text-base outline-none focus:border-emerald-400"
               />
             </label>
             <label className="block text-xs font-semibold text-slate-300">
@@ -447,23 +490,19 @@ export function PosScreen({
                 onChange={(e) => setFondoDigital(e.target.value.replace(/[^\d.,]/g, ""))}
                 placeholder="0 (opcional, ej: 25000)"
                 inputMode="decimal"
-                className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-base outline-none focus:border-sky-400"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2.5 text-base outline-none focus:border-sky-400"
               />
             </label>
           </div>
           <button
-            disabled={pending}
-            onClick={() => start(async () => {
-              const r = await abrirTurno(
-                parseNumeroPositivo(fondo),
-                parseNumeroPositivo(fondoDigital),
-              );
-              if (!r.ok) return toast.error(r.error);
-              toast.success("Turno abierto"); router.refresh();
-            })}
-            className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-bold text-slate-950 disabled:opacity-50"
+            type="button"
+            disabled={abriendoTurno}
+            aria-busy={abriendoTurno}
+            onClick={() => void handleAbrirTurno()}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-bold text-slate-950 transition active:scale-[0.99] disabled:opacity-50"
           >
-            Abrir turno
+            {abriendoTurno && <Loader2 className="size-4 animate-spin" />}
+            {abriendoTurno ? "Abriendo turno..." : "Abrir turno"}
           </button>
         </div>
       </div>
@@ -471,22 +510,24 @@ export function PosScreen({
   }
 
   return (
-    <div className="flex flex-col h-full gap-3">
+    <div className="flex flex-col h-full min-h-0 gap-2.5 sm:gap-3">
       {/* Selector móvil de vista Catálogo / Ticket */}
-      <div className="flex md:hidden rounded-xl border border-white/10 bg-white/5 p-1 gap-1">
+      <div className="flex shrink-0 md:hidden rounded-xl border border-white/10 bg-white/5 p-1 gap-1">
         <button
+          type="button"
           onClick={() => setVistaMobile("catalogo")}
           className={cn(
-            "flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition",
+            "flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition",
             vistaMobile === "catalogo" ? "bg-emerald-500 text-slate-950" : "text-slate-400 hover:text-white"
           )}
         >
           <Grid className="size-4" /> Productos ({productos.length})
         </button>
         <button
+          type="button"
           onClick={() => setVistaMobile("ticket")}
           className={cn(
-            "flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition",
+            "flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition",
             vistaMobile === "ticket" ? "bg-emerald-500 text-slate-950" : "text-slate-400 hover:text-white"
           )}
         >
@@ -495,25 +536,35 @@ export function PosScreen({
       </div>
 
       {/* Grid principal responsivo */}
-      <div className="grid h-full min-h-0 grid-cols-1 md:grid-cols-[1fr_360px] lg:grid-cols-[1fr_390px] gap-4">
+      <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[1fr_360px] lg:grid-cols-[1fr_390px] gap-3 sm:gap-4">
         {/* SECCIÓN 1: CATÁLOGO Y BÚSQUEDA */}
         <section className={cn(
-          "flex min-h-0 flex-col gap-3",
+          "flex min-h-0 flex-col gap-2.5 sm:gap-3",
           vistaMobile === "ticket" && "hidden md:flex"
         )}>
           {/* Barra de búsqueda, lector y cámara */}
-          <div className="panel flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3">
-            <Search className="size-4.5 text-slate-500 shrink-0" />
+          <div className="panel flex shrink-0 items-center gap-2 p-2 sm:p-3">
+            <Search className="ml-1 size-4.5 text-slate-500 shrink-0" />
             <input
               ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={buscarEnter}
-              placeholder="Buscar producto o escanear..."
-              className="flex-1 min-w-[160px] bg-transparent text-sm outline-none placeholder:text-slate-500"
+              placeholder="Buscar producto o código..."
+              className="min-h-[44px] flex-1 min-w-0 bg-transparent text-base sm:text-sm outline-none placeholder:text-slate-500"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="Limpiar búsqueda"
+                className="grid min-h-[44px] min-w-[44px] place-items-center rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="size-4" />
+              </button>
+            )}
 
-            <div className="flex items-center gap-2 ml-auto">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {ultimo && (
                 <span className="hidden xl:inline max-w-36 truncate text-[11px] text-slate-400">
                   Último: <b className="text-slate-200">{ultimo}</b>
@@ -521,15 +572,17 @@ export function PosScreen({
               )}
 
               <button
+                type="button"
                 onClick={() => setCamara(true)}
                 title="Escanear con la cámara del dispositivo"
-                className="flex items-center gap-1.5 rounded-full border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition hover:border-emerald-400/50 hover:text-emerald-300"
+                aria-label="Escanear con cámara"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-emerald-400/50 hover:text-emerald-300"
               >
-                <Camera className="size-3.5" /> <span className="hidden sm:inline">CÁMARA</span>
+                <Camera className="size-4" /> <span className="hidden sm:inline">CÁMARA</span>
               </button>
 
               <span className={cn(
-                "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition shrink-0",
+                "hidden sm:flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition shrink-0",
                 lectura ? "scale-105 bg-emerald-400 text-slate-950" : "bg-emerald-500/15 text-emerald-400"
               )}>
                 <Radio className="size-3 animate-pulse" /> {lectura ? "LEÍDO" : "LECTOR"}
@@ -537,17 +590,51 @@ export function PosScreen({
             </div>
           </div>
 
+          {/* Filtro rápido local por categoría */}
+          {categorias.length > 0 && (
+            <div className="scroll-thin flex shrink-0 items-center gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setCategoriaFiltro("todas")}
+                className={cn(
+                  "min-h-[38px] shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
+                  categoriaFiltro === "todas"
+                    ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                    : "border-white/10 bg-white/5 text-slate-400 hover:text-white",
+                )}
+              >
+                Todas
+              </button>
+              {categorias.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setCategoriaFiltro(c.id)}
+                  className={cn(
+                    "min-h-[38px] shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
+                    categoriaFiltro === c.id
+                      ? "border-emerald-400 bg-emerald-500/20 text-emerald-300"
+                      : "border-white/10 bg-white/5 text-slate-400 hover:text-white",
+                  )}
+                >
+                  {c.nombre}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Favoritos / Acceso rápido */}
-          {favoritos.length > 0 && (
-            <div className="panel p-3 sm:p-4">
+          {favoritos.length > 0 && !query.trim() && categoriaFiltro === "todas" && (
+            <div className="panel shrink-0 p-3 sm:p-4">
               <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">Favoritos / Acceso rápido</p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
                 {favoritos.slice(0, 8).map((p, i) => (
                   <button
                     key={p.id}
+                    type="button"
                     onClick={() => agregar(p)}
                     className={cn(
-                      "group relative flex h-14 sm:h-16 flex-col justify-between rounded-xl border bg-gradient-to-br p-2 text-left text-xs sm:text-sm font-medium transition hover:-translate-y-0.5 active:scale-95",
+                      "group relative flex min-h-[56px] sm:h-16 flex-col justify-between rounded-xl border bg-gradient-to-br p-2 text-left text-xs sm:text-sm font-medium transition hover:-translate-y-0.5 active:scale-95",
                       COLORES[i % COLORES.length]
                     )}
                   >
@@ -558,7 +645,7 @@ export function PosScreen({
                           if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); setEditandoId(p.id); }
                         }}
                         title="Editar producto" aria-label={`Editar ${p.nombre}`}
-                        className="absolute right-1 top-1 rounded-md bg-black/50 p-1 text-white/70 opacity-0 transition hover:bg-emerald-500/30 hover:text-emerald-200 focus:opacity-100 group-hover:opacity-100"
+                        className="absolute right-1 top-1 rounded-md bg-black/50 p-1.5 text-white/75 opacity-80 md:opacity-0 transition hover:bg-emerald-500/30 hover:text-emerald-200 focus:opacity-100 group-hover:opacity-100"
                       >
                         <Pencil className="size-3" />
                       </span>
@@ -582,6 +669,7 @@ export function PosScreen({
               {lista.map((prod) => (
                 <button
                   key={prod.id}
+                  type="button"
                   onClick={() => agregar(prod)}
                   className="group relative flex flex-col justify-between rounded-xl border border-white/5 bg-white/[0.03] p-2.5 sm:p-3 text-left transition hover:-translate-y-0.5 hover:border-emerald-400/40 active:scale-[0.97]"
                 >
@@ -593,7 +681,8 @@ export function PosScreen({
                           if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); setEditandoId(prod.id); }
                         }}
                         title="Editar producto"
-                        className="rounded-md bg-black/50 p-1 text-slate-400 opacity-0 transition hover:bg-emerald-500/20 hover:text-emerald-300 focus:opacity-100 group-hover:opacity-100"
+                        aria-label={`Editar ${prod.nombre}`}
+                        className="rounded-md bg-black/50 p-1.5 text-slate-300 opacity-80 md:opacity-0 transition hover:bg-emerald-500/20 hover:text-emerald-300 focus:opacity-100 group-hover:opacity-100"
                       >
                         <Pencil className="size-3.5" />
                       </span>
@@ -606,7 +695,7 @@ export function PosScreen({
                     </span>
                   </span>
 
-                  <div className="grid h-16 sm:h-20 place-items-center text-4xl sm:text-5xl transition group-hover:scale-110">
+                  <div className="grid h-14 sm:h-20 place-items-center text-4xl sm:text-5xl transition group-hover:scale-110">
                     {prod.emoji}
                   </div>
 
@@ -628,16 +717,37 @@ export function PosScreen({
               )}
             </div>
           </div>
+
+          {/* Barra resumen fija en móvil al navegar el catálogo */}
+          {items.length > 0 && (
+            <div className="panel shrink-0 flex items-center justify-between gap-3 border-emerald-400/30 bg-[#111a2f] px-3.5 py-2.5 md:hidden">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-slate-400">
+                  {cantidadItems} {cantidadItems === 1 ? "ítem" : "ítems"} en ticket
+                </p>
+                <p className="text-lg font-extrabold text-emerald-400 leading-tight">
+                  {formatARS(totalVenta)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVistaMobile("ticket")}
+                className="flex min-h-[44px] items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 px-4 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 active:scale-[0.98]"
+              >
+                <Receipt className="size-4" /> Ver ticket / Cobrar
+              </button>
+            </div>
+          )}
         </section>
 
         {/* SECCIÓN 2: TICKET DE VENTA Y COBRO */}
         <aside className={cn(
-          "flex min-h-0 flex-col gap-3",
+          "flex min-h-0 flex-col gap-2.5 sm:gap-3",
           vistaMobile === "catalogo" && "hidden md:flex"
         )}>
-          {/* El ticket */}
+          {/* El ticket + medios de pago */}
           <div className="panel flex min-h-0 flex-1 flex-col p-3 sm:p-4">
-            <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Receipt className="size-4 text-emerald-400" />
                 <h2 className="font-semibold text-sm">El Ticket ({cantidadItems})</h2>
@@ -648,22 +758,26 @@ export function PosScreen({
                     type="button"
                     onClick={() => setTicketModal(ultimoTicket)}
                     title="Ver o imprimir comprobante de la última venta"
-                    className="rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20 flex items-center gap-1 transition"
+                    className="flex min-h-[36px] items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-400/20 transition"
                   >
                     <Printer className="size-3" /> Último Ticket
                   </button>
                 )}
                 {items.length > 0 && (
-                  <button onClick={clear} className="text-slate-400 hover:text-red-400 text-xs flex items-center gap-1 transition">
+                  <button
+                    type="button"
+                    onClick={clear}
+                    className="flex min-h-[36px] items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-400 hover:text-red-400 transition"
+                  >
                     <Trash2 className="size-3.5" /> Vaciar
                   </button>
                 )}
               </div>
             </div>
 
-            <div className="ticket scroll-thin min-h-[140px] flex-1 overflow-y-auto px-3 pb-5 pt-3">
+            <div className="ticket scroll-thin min-h-[96px] md:min-h-[140px] flex-1 overflow-y-auto px-3 pb-5 pt-3">
               {!items.length && (
-                <div className="py-10 text-center text-xs text-slate-400 space-y-1">
+                <div className="py-8 text-center text-xs text-slate-400 space-y-1">
                   <p>El ticket está vacío.</p>
                   <p className="text-[11px] text-slate-500">Elegí productos del catálogo o pasalos por el lector.</p>
                 </div>
@@ -676,16 +790,34 @@ export function PosScreen({
                   <div key={producto.id} className="pop flex items-center gap-2 border-t border-dashed border-slate-300 py-2">
                     {kg ? (
                       // Pesable: se ajusta el peso (no "un clic más"): botón de balanza.
-                      <button onClick={() => setPesando({ producto, kg: cantidad })}
-                        title="Cambiar el peso" aria-label={`Cambiar el peso de ${producto.nombre}`}
-                        className="flex shrink-0 items-center gap-1 rounded-md bg-slate-200 px-1.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-300">
-                        <Scale className="size-3" /> {formatCantidad(cantidad)} kg
+                      <button
+                        type="button"
+                        onClick={() => setPesando({ producto, kg: cantidad })}
+                        title="Cambiar el peso"
+                        aria-label={`Cambiar el peso de ${producto.nombre}`}
+                        className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-md bg-slate-200 px-2 py-1 text-xs font-bold text-slate-800 hover:bg-slate-300"
+                      >
+                        <Scale className="size-3.5" /> {formatCantidad(cantidad)} kg
                       </button>
                     ) : (
                       <div className="flex items-center rounded-md bg-slate-200 text-xs font-bold text-slate-800">
-                        <button onClick={() => setCantidad(producto.id, cantidad - 1)} className="px-1.5 py-1 hover:bg-slate-300 rounded-l" aria-label="Menos"><Minus className="size-3" /></button>
-                        <span className="min-w-4 text-center text-[11px]">{cantidad}</span>
-                        <button onClick={() => setCantidad(producto.id, cantidad + 1)} className="px-1.5 py-1 hover:bg-slate-300 rounded-r" aria-label="Más"><Plus className="size-3" /></button>
+                        <button
+                          type="button"
+                          onClick={() => setCantidad(producto.id, cantidad - 1)}
+                          className="grid min-h-[40px] min-w-[36px] md:min-h-[30px] md:min-w-[26px] place-items-center hover:bg-slate-300 rounded-l"
+                          aria-label="Menos"
+                        >
+                          <Minus className="size-3.5" />
+                        </button>
+                        <span className="min-w-6 text-center text-xs">{cantidad}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCantidad(producto.id, cantidad + 1)}
+                          className="grid min-h-[40px] min-w-[36px] md:min-h-[30px] md:min-w-[26px] place-items-center hover:bg-slate-300 rounded-r"
+                          aria-label="Más"
+                        >
+                          <Plus className="size-3.5" />
+                        </button>
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
@@ -693,14 +825,21 @@ export function PosScreen({
                       <p className="text-[10px] text-slate-500 font-mono">{textoDetalleLinea(producto, cantidad)}</p>
                     </div>
                     <span className="text-xs font-bold whitespace-nowrap">{formatARS(subtotal)}</span>
-                    <button onClick={() => remove(producto.id)} className="text-slate-400 hover:text-red-500 p-1" aria-label="Quitar"><Trash2 className="size-3.5" /></button>
+                    <button
+                      type="button"
+                      onClick={() => remove(producto.id)}
+                      className="grid min-h-[40px] min-w-[36px] md:min-h-[28px] md:min-w-[28px] place-items-center text-slate-400 hover:text-red-500"
+                      aria-label="Quitar"
+                    >
+                      <Trash2 className="size-4 md:size-3.5" />
+                    </button>
                   </div>
                 );
               })}
             </div>
 
-            {/* Total general */}
-            <div className="mt-3 text-center">
+            {/* Total general en escritorio (en móvil se muestra fijo junto al botón COBRAR) */}
+            <div className="mt-3 hidden md:block text-center">
               <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Total a cobrar</span>
               <p className={cn("glow-total text-3xl sm:text-4xl font-extrabold tracking-tight transition", flash && "scale-105")}>
                 {formatARS(totalVenta)}
@@ -708,13 +847,14 @@ export function PosScreen({
             </div>
 
             {/* Selector de métodos de pago */}
-            <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <div className="mt-2.5 shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {pagosDisponibles.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
+                  type="button"
                   onClick={() => setPago(id)}
                   className={cn(
-                    "flex flex-col items-center gap-1 rounded-xl border p-2 text-[10px] font-semibold transition active:scale-95",
+                    "flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border p-2 text-[11px] font-semibold transition active:scale-95",
                     pago === id ? "border-emerald-400 bg-emerald-500/15 text-emerald-300" : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
                   )}
                 >
@@ -725,13 +865,13 @@ export function PosScreen({
             </div>
           </div>
 
-          {/* Panel de cobro, cálculo de vuelto y botón de acción */}
-          <div className="panel p-3 space-y-2.5">
+          {/* Panel de cobro, cálculo de vuelto y botón de acción siempre accesible */}
+          <div className="panel shrink-0 p-3 space-y-2">
             {pago === "cuenta_corriente" ? (
               <select
                 value={clienteId}
                 onChange={(e) => setClienteId(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs outline-none focus:border-emerald-400 text-white"
+                className="min-h-[44px] w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-base sm:text-xs outline-none focus:border-emerald-400 text-white"
               >
                 <option value="">Elegí el cliente fiado...</option>
                 {clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
@@ -746,7 +886,7 @@ export function PosScreen({
                     disabled={pago !== "efectivo"}
                     placeholder="$0"
                     inputMode="decimal"
-                    className="mt-1 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-1.5 text-base font-bold text-white outline-none focus:border-emerald-400 disabled:opacity-40"
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-white/10 bg-black/40 px-3 py-1.5 text-base font-bold text-white outline-none focus:border-emerald-400 disabled:opacity-40"
                   />
                 </label>
                 <div className="pt-4 text-right">
@@ -884,20 +1024,30 @@ export function PosScreen({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => void cobrar()}
-              disabled={cobrando || emitiendoAfip}
-              aria-busy={cobrando || emitiendoAfip}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-extrabold text-slate-950 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 text-sm shadow-lg shadow-emerald-500/20"
-            >
-              {(cobrando || emitiendoAfip) && <Loader2 className="size-4 animate-spin" />}
-              {emitiendoAfip
-                ? "Emitiendo en AFIP..."
-                : cobrando
-                  ? "Procesando venta..."
-                  : `COBRAR (${formatARS(totalVenta)})`}
-            </button>
+            <div className="flex items-center justify-between gap-2 md:block">
+              <div className="md:hidden">
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Total
+                </span>
+                <b className={cn("glow-total text-xl font-extrabold", flash && "scale-105")}>
+                  {formatARS(totalVenta)}
+                </b>
+              </div>
+              <button
+                type="button"
+                onClick={() => void cobrar()}
+                disabled={cobrando || emitiendoAfip}
+                aria-busy={cobrando || emitiendoAfip}
+                className="flex min-h-[48px] flex-1 md:w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 px-4 py-3 font-extrabold text-slate-950 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 text-sm shadow-lg shadow-emerald-500/20"
+              >
+                {(cobrando || emitiendoAfip) && <Loader2 className="size-4 animate-spin" />}
+                {emitiendoAfip
+                  ? "Emitiendo en AFIP..."
+                  : cobrando
+                    ? "Procesando venta..."
+                    : `COBRAR (${formatARS(totalVenta)})`}
+              </button>
+            </div>
           </div>
         </aside>
       </div>

@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   Banknote,
   Camera,
   Clock,
+  Loader2,
   PackagePlus,
   Plus,
   Search,
@@ -39,7 +40,7 @@ type LineaCompra = {
 };
 
 const inputCls =
-  "w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-emerald-400";
+  "min-h-[44px] w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-base sm:text-sm text-white outline-none focus:border-emerald-400";
 
 export function IngresoMercaderiaModal({
   productos,
@@ -56,6 +57,7 @@ export function IngresoMercaderiaModal({
 }) {
   const [lineas, setLineas] = useState<LineaCompra[]>([]);
   const [busqueda, setBusqueda] = useState("");
+  const deferredBusqueda = useDeferredValue(busqueda);
   const [proveedor, setProveedor] = useState("");
   const [referencia, setReferencia] = useState("");
   const [motivo, setMotivo] = useState("compra_proveedor");
@@ -121,7 +123,7 @@ export function IngresoMercaderiaModal({
   useBarcodeScanner(onScan, { enabled: !camara });
 
   const sugerencias = useMemo(() => {
-    const q = busqueda.trim().toLowerCase();
+    const q = deferredBusqueda.trim().toLowerCase();
     if (!q) return [];
     return productos
       .filter(
@@ -130,7 +132,7 @@ export function IngresoMercaderiaModal({
           (p.codigo_barras ?? "").toLowerCase().includes(q),
       )
       .slice(0, 8);
-  }, [busqueda, productos]);
+  }, [deferredBusqueda, productos]);
 
   const totalCalculado = useMemo(() => {
     return redondearDinero(
@@ -238,22 +240,22 @@ export function IngresoMercaderiaModal({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/75 p-3 sm:p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
         role="dialog"
         aria-label="Ingreso de mercadería y compra a proveedor"
       >
-        <div className="panel pop my-auto flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden">
+        <div className="panel pop flex h-[96dvh] sm:h-auto sm:max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl rounded-b-none sm:rounded-2xl">
           {/* Cabecera */}
-          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-            <div className="flex items-center gap-2.5">
-              <div className="grid size-8 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400">
+          <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400">
                 <PackagePlus className="size-4" />
               </div>
-              <div>
-                <h2 className="text-sm font-bold text-white">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-white truncate">
                   Ingreso de Mercadería / Compra a Proveedor
                 </h2>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-400 truncate">
                   Sumá stock y descontá el pago automáticamente de la caja en un solo paso
                 </p>
               </div>
@@ -261,14 +263,14 @@ export function IngresoMercaderiaModal({
             <button
               onClick={onClose}
               aria-label="Cerrar"
-              className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+              className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
             >
               <X className="size-5" />
             </button>
           </div>
 
           {/* Cuerpo scrollable */}
-          <div className="scroll-thin flex-1 space-y-4 overflow-y-auto p-4">
+          <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
             {/* Datos del proveedor y comprobante */}
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="text-[11px] font-medium text-slate-400 sm:col-span-1">
@@ -334,28 +336,28 @@ export function IngresoMercaderiaModal({
                   type="button"
                   onClick={() => setCamara(true)}
                   title="Escanear con cámara"
-                  className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                  className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
                 >
-                  <Camera className="size-4 text-emerald-400" /> Cámara
+                  <Camera className="size-4 text-emerald-400" /> <span className="hidden sm:inline">Cámara</span>
                 </button>
               </div>
 
               {sugerencias.length > 0 && (
-                <div className="max-h-44 overflow-y-auto rounded-xl border border-white/10 bg-[#0b1020] p-1 shadow-xl">
+                <div className="max-h-48 overflow-y-auto rounded-xl border border-white/10 bg-[#0b1020] p-1 shadow-xl">
                   {sugerencias.map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => agregarProducto(p)}
-                      className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs hover:bg-emerald-500/15"
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-emerald-500/15"
                     >
-                      <span className="font-medium text-white">
+                      <span className="min-w-0 font-medium text-white">
                         {p.emoji} {p.nombre}
                         <span className="ml-2 text-[11px] text-slate-400">
-                          (Stock actual: {formatCantidad(p.stock)} {esPesable(p) ? "kg" : "u."})
+                          (Stock: {formatCantidad(p.stock)} {esPesable(p) ? "kg" : "u."})
                         </span>
                       </span>
-                      <span className="flex items-center gap-1 text-emerald-300 font-semibold">
+                      <span className="flex shrink-0 items-center gap-1 text-emerald-300 font-semibold">
                         <Plus className="size-3.5" /> Agregar
                       </span>
                     </button>
@@ -363,62 +365,65 @@ export function IngresoMercaderiaModal({
                 </div>
               )}
 
-              {/* Tabla de líneas cargadas */}
+              {/* Líneas cargadas: tarjetas en móvil, tabla en escritorio */}
               {!lineas.length ? (
                 <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] py-6 text-center text-xs text-slate-400">
                   Escaneá o buscá los productos que trajo el proveedor para sumarlos al pedido.
                 </div>
               ) : (
-                <div className="overflow-hidden rounded-xl border border-white/10 bg-black/20">
-                  <table className="w-full text-xs">
-                    <thead className="bg-white/5 text-left text-[10px] uppercase text-slate-400">
-                      <tr>
-                        <th className="px-3 py-2">Producto</th>
-                        <th className="px-2 py-2 text-center w-28">Cantidad (+)</th>
-                        {!ocultarCostos && (
-                          <th className="px-2 py-2 text-center w-32">Costo unit. ($)</th>
-                        )}
-                        {!ocultarCostos && (
-                          <th className="px-3 py-2 text-right w-28">Subtotal</th>
-                        )}
-                        <th className="px-2 py-2 w-8"></th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5">
-                      {lineas.map((l) => {
-                        const pesable = esPesable(l.producto);
-                        const cantNum = parseNumeroPositivo(l.cantidad);
-                        const costoNum = parseNumeroPositivo(l.costoUnitario);
-                        const sub = redondearDinero(cantNum * costoNum);
-                        return (
-                          <tr key={l.producto.id}>
-                            <td className="px-3 py-2">
-                              <p className="font-semibold text-white">
+                <>
+                  {/* Tarjetas móviles */}
+                  <div className="space-y-2.5 md:hidden">
+                    {lineas.map((l) => {
+                      const pesable = esPesable(l.producto);
+                      const cantNum = parseNumeroPositivo(l.cantidad);
+                      const costoNum = parseNumeroPositivo(l.costoUnitario);
+                      const sub = redondearDinero(cantNum * costoNum);
+                      return (
+                        <div key={l.producto.id} className="rounded-xl border border-white/10 bg-black/25 p-3 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-white truncate">
                                 {l.producto.emoji} {l.producto.nombre}
                               </p>
-                              <p className="text-[10px] text-slate-400">
+                              <p className="text-[11px] text-slate-400">
                                 Stock: {formatCantidad(l.producto.stock)} →{" "}
                                 <b className="text-emerald-300">
                                   {formatCantidad(redondearStock(l.producto.stock + cantNum))}{" "}
                                   {pesable ? "kg" : "u."}
                                 </b>
                               </p>
-                            </td>
-                            <td className="px-2 py-2">
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => quitarLinea(l.producto.id)}
+                              className="grid min-h-[44px] min-w-[44px] -mt-1.5 -mr-1.5 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                              aria-label="Quitar producto"
+                            >
+                              <Trash2 className="size-4" />
+                            </button>
+                          </div>
+
+                          <div className={cn("grid gap-2", ocultarCostos ? "grid-cols-1" : "grid-cols-2")}>
+                            <label className="text-[11px] font-medium text-slate-400">
+                              Cantidad (+) {pesable ? "(kg)" : "(u.)"}
                               <input
                                 value={l.cantidad}
-                                inputMode="decimal"
+                                inputMode={pesable ? "decimal" : "numeric"}
                                 onChange={(e) =>
                                   actualizarLinea(l.producto.id, {
-                                    cantidad: e.target.value.replace(/[^\d.,]/g, ""),
+                                    cantidad: pesable
+                                      ? e.target.value.replace(/[^\d.,]/g, "")
+                                      : e.target.value.replace(/\D/g, ""),
                                   })
                                 }
                                 placeholder={pesable ? "1,5" : "1"}
-                                className="w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-center text-xs font-bold text-emerald-300 outline-none focus:border-emerald-400"
+                                className="mt-1 min-h-[44px] w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-center text-base font-bold text-emerald-300 outline-none focus:border-emerald-400"
                               />
-                            </td>
+                            </label>
                             {!ocultarCostos && (
-                              <td className="px-2 py-2">
+                              <label className="text-[11px] font-medium text-slate-400">
+                                Costo unit. ($)
                                 <input
                                   value={l.costoUnitario}
                                   inputMode="decimal"
@@ -428,31 +433,111 @@ export function IngresoMercaderiaModal({
                                     })
                                   }
                                   placeholder="0"
-                                  className="w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-right text-xs text-white outline-none focus:border-emerald-400"
+                                  className="mt-1 min-h-[44px] w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-right text-base text-white outline-none focus:border-emerald-400"
+                                />
+                              </label>
+                            )}
+                          </div>
+
+                          {!ocultarCostos && (
+                            <div className="flex items-center justify-between border-t border-white/5 pt-1.5 text-xs">
+                              <span className="text-slate-400">Subtotal línea</span>
+                              <b className="font-mono text-slate-100">{formatARS(sub)}</b>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Tabla escritorio */}
+                  <div className="hidden overflow-hidden rounded-xl border border-white/10 bg-black/20 md:block">
+                    <table className="w-full text-xs">
+                      <thead className="bg-white/5 text-left text-[10px] uppercase text-slate-400">
+                        <tr>
+                          <th className="px-3 py-2">Producto</th>
+                          <th className="px-2 py-2 text-center w-28">Cantidad (+)</th>
+                          {!ocultarCostos && (
+                            <th className="px-2 py-2 text-center w-32">Costo unit. ($)</th>
+                          )}
+                          {!ocultarCostos && (
+                            <th className="px-3 py-2 text-right w-28">Subtotal</th>
+                          )}
+                          <th className="px-2 py-2 w-8"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {lineas.map((l) => {
+                          const pesable = esPesable(l.producto);
+                          const cantNum = parseNumeroPositivo(l.cantidad);
+                          const costoNum = parseNumeroPositivo(l.costoUnitario);
+                          const sub = redondearDinero(cantNum * costoNum);
+                          return (
+                            <tr key={l.producto.id}>
+                              <td className="px-3 py-2">
+                                <p className="font-semibold text-white">
+                                  {l.producto.emoji} {l.producto.nombre}
+                                </p>
+                                <p className="text-[10px] text-slate-400">
+                                  Stock: {formatCantidad(l.producto.stock)} →{" "}
+                                  <b className="text-emerald-300">
+                                    {formatCantidad(redondearStock(l.producto.stock + cantNum))}{" "}
+                                    {pesable ? "kg" : "u."}
+                                  </b>
+                                </p>
+                              </td>
+                              <td className="px-2 py-2">
+                                <input
+                                  value={l.cantidad}
+                                  inputMode={pesable ? "decimal" : "numeric"}
+                                  onChange={(e) =>
+                                    actualizarLinea(l.producto.id, {
+                                      cantidad: pesable
+                                        ? e.target.value.replace(/[^\d.,]/g, "")
+                                        : e.target.value.replace(/\D/g, ""),
+                                    })
+                                  }
+                                  placeholder={pesable ? "1,5" : "1"}
+                                  className="w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-center text-xs font-bold text-emerald-300 outline-none focus:border-emerald-400"
                                 />
                               </td>
-                            )}
-                            {!ocultarCostos && (
-                              <td className="px-3 py-2 text-right font-mono font-semibold text-slate-200">
-                                {formatARS(sub)}
+                              {!ocultarCostos && (
+                                <td className="px-2 py-2">
+                                  <input
+                                    value={l.costoUnitario}
+                                    inputMode="decimal"
+                                    onChange={(e) =>
+                                      actualizarLinea(l.producto.id, {
+                                        costoUnitario: e.target.value.replace(/[^\d.,]/g, ""),
+                                      })
+                                    }
+                                    placeholder="0"
+                                    className="w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-right text-xs text-white outline-none focus:border-emerald-400"
+                                  />
+                                </td>
+                              )}
+                              {!ocultarCostos && (
+                                <td className="px-3 py-2 text-right font-mono font-semibold text-slate-200">
+                                  {formatARS(sub)}
+                                </td>
+                              )}
+                              <td className="px-2 py-2 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => quitarLinea(l.producto.id)}
+                                  className="rounded p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                                  aria-label="Quitar producto"
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </button>
                               </td>
-                            )}
-                            <td className="px-2 py-2 text-center">
-                              <button
-                                type="button"
-                                onClick={() => quitarLinea(l.producto.id)}
-                                className="rounded p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
-                                aria-label="Quitar producto"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
 
@@ -477,7 +562,7 @@ export function IngresoMercaderiaModal({
                       aria-pressed={activo}
                       onClick={() => setEstadoPago(op.id)}
                       className={cn(
-                        "flex flex-col justify-between rounded-xl border p-2.5 text-left transition",
+                        "flex min-h-[44px] flex-col justify-between rounded-xl border p-2.5 text-left transition",
                         activo
                           ? op.id === "efectivo"
                             ? "border-emerald-400 bg-emerald-500/15 text-emerald-200"
@@ -572,16 +657,16 @@ export function IngresoMercaderiaModal({
           </div>
 
           {/* Pie de acciones */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-white/10 bg-[#11182c]/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
             <div className="text-xs text-slate-400">
               {lineas.length} producto{lineas.length === 1 ? "" : "s"} ·{" "}
               <b className="text-white">{formatARS(totalFinal)}</b>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex w-full sm:w-auto items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
+                className="min-h-[44px] rounded-lg border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10"
               >
                 Cancelar
               </button>
@@ -589,16 +674,17 @@ export function IngresoMercaderiaModal({
                 type="button"
                 onClick={() => void confirmar()}
                 disabled={guardando || sinCajaAbierta}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs sm:text-sm font-bold text-slate-950 hover:brightness-110 disabled:opacity-50"
+                aria-busy={guardando}
+                className="flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs sm:text-sm font-bold text-slate-950 hover:brightness-110 disabled:opacity-50"
               >
-                <PackagePlus className="size-4" />
+                {guardando ? <Loader2 className="size-4 animate-spin" /> : <PackagePlus className="size-4" />}
                 {guardando
                   ? "Registrando..."
                   : estadoPago === "efectivo"
-                    ? `Ingresar y descontar ${formatARS(totalFinal)} (Efectivo)`
+                    ? `Ingresar (${formatARS(totalFinal)} Efvo.)`
                     : estadoPago === "transferencia"
-                      ? `Ingresar y descontar ${formatARS(totalFinal)} (MP/Transf.)`
-                      : "Ingresar stock (Pendiente / Sin caja)"}
+                      ? `Ingresar (${formatARS(totalFinal)} MP/Transf.)`
+                      : "Ingresar stock (Pendiente)"}
               </button>
             </div>
           </div>

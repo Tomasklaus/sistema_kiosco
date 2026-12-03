@@ -91,7 +91,7 @@ export function AppShell({
   const rolLabel = ROL_LABEL[rolUsuario] ?? rolUsuario;
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#0b1020]" onClick={cerrarModales}>
+    <div className="flex h-dvh w-full overflow-hidden bg-[#0b1020]" onClick={cerrarModales}>
       {/* Backdrop para mobile drawer */}
       {mobileNavOpen && (
         <div
@@ -120,7 +120,7 @@ export function AppShell({
           {/* Botón cerrar en mobile */}
           <button
             onClick={() => setMobileNavOpen(false)}
-            className="rounded-lg p-1.5 text-slate-400 hover:text-white md:hidden"
+            className="grid min-h-[44px] min-w-[44px] place-items-center rounded-lg p-1.5 text-slate-400 hover:text-white md:hidden"
             aria-label="Cerrar menú"
           >
             <X className="size-5" />
@@ -134,7 +134,7 @@ export function AppShell({
               href={href}
               onClick={() => setMobileNavOpen(false)}
               className={cn(
-                "flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-400 transition hover:bg-white/5 hover:text-white",
+                "flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-400 transition hover:bg-white/5 hover:text-white",
                 path.startsWith(href) && "bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 shadow-inner"
               )}
             >
@@ -153,7 +153,7 @@ export function AppShell({
           </div>
 
           <form action={logout}>
-            <button className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-slate-400 transition hover:bg-red-500/10 hover:text-red-400">
+            <button className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-slate-400 transition hover:bg-red-500/10 hover:text-red-400">
               <LogOut className="size-3.5 shrink-0" /> Cerrar sesión
             </button>
           </form>
@@ -162,20 +162,20 @@ export function AppShell({
 
       {/* Contenido principal */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-16 shrink-0 items-center justify-between border-b border-white/5 px-4 md:px-6">
-          <div className="flex items-center gap-3">
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-white/5 px-3 sm:px-4 md:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             {/* Botón hamburguesa para mobile */}
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 setMobileNavOpen(true);
               }}
-              className="rounded-xl border border-white/10 bg-white/5 p-2 text-slate-300 hover:text-white md:hidden"
+              className="grid min-h-[44px] min-w-[44px] place-items-center rounded-xl border border-white/10 bg-white/5 text-slate-300 hover:text-white md:hidden"
               aria-label="Abrir menú"
             >
               <Menu className="size-5" />
             </button>
-            <h1 className="text-lg md:text-xl font-bold text-white truncate max-w-[200px] sm:max-w-none">
+            <h1 className="text-base sm:text-lg md:text-xl font-bold text-white truncate max-w-[180px] sm:max-w-none">
               {titles[path] ?? "Mi Kiosko Stock"}
             </h1>
           </div>
@@ -206,12 +206,12 @@ export function AppShell({
             {/* Notificaciones */}
             <div className="relative">
               <button
-                className="relative rounded-xl p-2 hover:bg-white/5 focus:outline-none"
+                className="relative grid min-h-[44px] min-w-[44px] place-items-center rounded-xl p-2 hover:bg-white/5 focus:outline-none"
                 aria-label="Notificaciones"
                 onClick={() => { setNotifOpen(!notifOpen); setMenuOpen(false); }}
               >
                 <Bell className="size-5" />
-                <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-red-500" />
+                <span className="absolute right-2.5 top-2.5 size-2 rounded-full bg-red-500" />
               </button>
               {notifOpen && (
                 <div className="absolute right-0 mt-2 w-72 rounded-2xl border border-white/10 bg-[#161f36] p-4 shadow-2xl z-50">
@@ -224,7 +224,7 @@ export function AppShell({
             {/* Menú de usuario */}
             <div className="relative">
               <button
-                className="rounded-xl bg-white/10 p-2 focus:outline-none hover:bg-white/20 transition flex items-center gap-2"
+                className="min-h-[44px] min-w-[44px] rounded-xl bg-white/10 px-2.5 py-2 focus:outline-none hover:bg-white/20 transition flex items-center justify-center gap-2"
                 aria-label="Usuario"
                 onClick={() => { setMenuOpen(!menuOpen); setNotifOpen(false); }}
               >
@@ -281,12 +281,12 @@ export function AppShell({
         )}
 
         {/* Área de contenido con scroll nativo fluido */}
-        <main className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-20 md:pb-6">
+        <main className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-6">
           {children}
         </main>
 
         {/* Barra de navegación inferior móvil rápida (solo links autorizados) */}
-        <nav className="fixed bottom-0 inset-x-0 z-30 flex h-16 items-center justify-around border-t border-white/10 bg-[#0e1426]/95 backdrop-blur-md px-2 md:hidden">
+        <nav className="fixed bottom-0 inset-x-0 z-30 flex min-h-16 items-center justify-around border-t border-white/10 bg-[#0e1426]/95 backdrop-blur-md px-1.5 pb-[env(safe-area-inset-bottom)] md:hidden">
           {navLinks.slice(0, 5).map(({ href, label, icon: Icon }) => {
             const active = path.startsWith(href);
             return (
@@ -294,12 +294,12 @@ export function AppShell({
                 key={href}
                 href={href}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-1 py-1 px-2 text-[10px] font-medium transition",
+                  "flex min-h-[44px] min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-1.5 px-1 text-[10px] font-medium transition",
                   active ? "text-emerald-400" : "text-slate-400 hover:text-white"
                 )}
               >
                 <Icon className={cn("size-5", active && "scale-110 text-emerald-400")} />
-                <span className="truncate max-w-[60px]">{label.split(" ")[0]}</span>
+                <span className="truncate max-w-[64px]">{label.split(" ")[0]}</span>
               </Link>
             );
           })}

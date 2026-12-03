@@ -1,7 +1,7 @@
 import { PosScreen } from "@/components/pos/pos-screen";
 import { listarCategorias, listarProductos } from "@/actions/productos";
 import { obtenerCaja } from "@/actions/caja";
-import { listarClientes } from "@/actions/clientes";
+import { listarClientesBasico } from "@/actions/clientes";
 import { obtenerSesion } from "@/actions/sesion";
 import { obtenerMetodosPagoActivos } from "@/actions/configuracion";
 import { obtenerConfigAfipPublica } from "@/actions/afip";
@@ -13,7 +13,7 @@ export default async function PosPage() {
       listarProductos(),
       listarCategorias(),
       obtenerCaja(),
-      listarClientes(),
+      listarClientesBasico(),
       obtenerSesion(),
       obtenerMetodosPagoActivos(),
       obtenerConfigAfipPublica(),
@@ -28,7 +28,7 @@ export default async function PosPage() {
       productos={productosFiltrados}
       categorias={categorias}
       turnoAbierto={!!caja}
-      clientes={clientes.map((c) => ({ id: c.id, nombre: c.nombre }))}
+      clientes={clientes}
       puedeEditar={puedeEditar}
       metodosActivos={metodosActivos}
       afipConfig={afipConfig}

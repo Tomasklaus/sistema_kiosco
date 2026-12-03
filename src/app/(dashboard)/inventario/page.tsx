@@ -1,17 +1,30 @@
 import { InventarioScreen } from "@/components/inventario/inventario-screen";
 import { obtenerCaja } from "@/actions/caja";
-import { listarCategoriasConUso } from "@/actions/categorias";
-import { listarProductos } from "@/actions/productos";
+import { listarCategorias, listarProductos } from "@/actions/productos";
 import { obtenerSesion } from "@/actions/sesion";
+import { EMOJI_CATEGORIA, EMOJI_POR_CATEGORIA } from "@/lib/producto-ui";
+import type { CategoriaConUso } from "@/types";
 
 export default async function InventarioPage({ searchParams }: { searchParams: Promise<{ codigo?: string }> }) {
-  const [productos, categorias, { codigo }, sesion, caja] = await Promise.all([
-    listarProductos(), 
-    listarCategoriasConUso(), 
+  const [productos, categoriasBase, { codigo }, sesion, caja] = await Promise.all([
+    listarProductos(),
+    listarCategorias(),
     searchParams,
     obtenerSesion(),
     obtenerCaja(),
   ]);
+
+  const conteoPorCategoria = new Map<string, number>();
+  for (const p of productos) {
+    if (p.categoria_id) {
+      conteoPorCategoria.set(p.categoria_id, (conteoPorCategoria.get(p.categoria_id) ?? 0) + 1);
+    }
+  }
+  const categorias: CategoriaConUso[] = categoriasBase.map((c) => ({
+    ...c,
+    productos: conteoPorCategoria.get(c.id) ?? 0,
+    emoji: EMOJI_POR_CATEGORIA[c.nombre] ?? EMOJI_CATEGORIA,
+  }));
 
   const esCajero = sesion?.rol === "cajero";
 
