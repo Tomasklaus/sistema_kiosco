@@ -1,7 +1,8 @@
+import { TZ_NEGOCIO } from "@/lib/fechas";
 import type { ItemMovimiento, TipoMovCaja } from "@/types";
 
 /** Formatos de fecha/hora del negocio (Argentina, sin horario de verano). */
-export const TZ_AR = "America/Argentina/Buenos_Aires";
+export const TZ_AR = TZ_NEGOCIO;
 
 export const fechaHoraAR = (iso: string) =>
   new Date(iso).toLocaleString("es-AR", { timeZone: TZ_AR, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });

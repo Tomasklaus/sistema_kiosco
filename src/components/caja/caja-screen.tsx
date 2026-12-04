@@ -1,12 +1,15 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, ClipboardList, Loader2, Lock, MinusCircle, PlusCircle, Smartphone } from "lucide-react";
+import { ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, CalendarCheck2, CheckCircle2, ClipboardList, FileText, Loader2, Lock, MinusCircle, PlusCircle, ReceiptText, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { abrirTurno, cerrarTurno, registrarEgreso, registrarEgresoConStock } from "@/actions/caja";
 import { BitacoraModal } from "@/components/caja/bitacora-modal";
+import { ExportToolbar } from "@/components/reportes/export-toolbar";
 import { METODOS_EGRESO, MOTIVOS_STOCK, aporteDigital, aporteEfectivo, clasesMetodoEgreso, etiquetaMetodoEgreso, normalizarMetodoEgreso, type MetodoEgreso } from "@/lib/bitacora";
+import { infoCierreMensual } from "@/lib/fechas";
 import { puedeVerBitacora } from "@/lib/permisos";
 import { cn, formatARS, parseNumero, parseNumeroPositivo } from "@/lib/utils";
 import type {
@@ -42,9 +45,15 @@ export function CajaScreen({
   const [gasto, setGasto] = useState(GASTO_VACIO);
   const [fondo, setFondo] = useState("");
   const [saldoDigitalInicial, setSaldoDigitalInicial] = useState("");
+  const [turnoRecienCerrado, setTurnoRecienCerrado] = useState<{
+    esperado: number;
+    contado: number;
+    diferencia: number;
+  } | null>(null);
   const guardandoGastoRef = useRef(false);
 
   const verBitacora = puedeVerBitacora(rol);
+  const cierreMes = useMemo(() => infoCierreMensual(), []);
 
   const movs = useMemo(() => caja?.movimientos ?? [], [caja]);
   const fondoInicial = Number(caja?.turno.monto_inicial ?? 0);
@@ -103,6 +112,7 @@ export function CajaScreen({
         parseNumeroPositivo(saldoDigitalInicial),
       );
       if (!r.ok) return toast.error(r.error);
+      setTurnoRecienCerrado(null);
       toast.success("Turno de caja abierto");
       router.refresh();
     } catch (e) {
@@ -114,55 +124,122 @@ export function CajaScreen({
   };
 
   if (!caja) {
+    const origenExport = verBitacora ? "reportes" : "ventas";
+    const mesObjetivoKey =
+      cierreMes.modoDestacado === "cambio_mes"
+        ? cierreMes.mesAnteriorKey
+        : cierreMes.mesActualKey;
+    const mesObjetivoLabel =
+      cierreMes.modoDestacado === "cambio_mes"
+        ? cierreMes.mesAnteriorLabel
+        : cierreMes.mesActualLabel;
+
     return (
-      <div className="grid h-full place-items-center p-3 sm:p-4">
-        <div className="panel w-full max-w-md space-y-4 p-5 sm:p-6 text-center">
-          <Lock className="mx-auto size-10 text-emerald-400" />
-          <div>
-            <h2 className="text-xl font-bold">Caja cerrada</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Ingresá el efectivo físico en cajón y, opcionalmente, el saldo inicial en Mercado Pago / cuenta digital.
-            </p>
+      <div className="grid h-full place-items-center overflow-y-auto p-3 sm:p-4">
+        <div className="w-full max-w-md space-y-4">
+          {turnoRecienCerrado && (
+            <div className="panel space-y-3 border-emerald-500/35 bg-emerald-500/10 p-4 text-left text-xs">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />
+                <div>
+                  <p className="font-bold text-white">Turno cerrado correctamente</p>
+                  <p className="mt-0.5 text-emerald-100/80">
+                    Contado: <b>{formatARS(turnoRecienCerrado.contado)}</b> · Diferencia:{" "}
+                    <b>{formatARS(turnoRecienCerrado.diferencia)}</b>
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href="/ventas?r=hoy"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 font-semibold text-white transition hover:bg-white/20"
+                >
+                  <ReceiptText className="size-3.5" /> Ventas de hoy
+                </Link>
+                {verBitacora && (
+                  <Link
+                    href={`/reportes?r=mes&mes=${mesObjetivoKey}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 font-semibold text-white transition hover:bg-white/20"
+                  >
+                    <FileText className="size-3.5" /> Ver reportes
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="panel w-full space-y-4 p-5 text-center sm:p-6">
+            <Lock className="mx-auto size-10 text-emerald-400" />
+            <div>
+              <h2 className="text-xl font-bold">Caja cerrada</h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Ingresá el efectivo físico en cajón y, opcionalmente, el saldo inicial en Mercado Pago / cuenta digital.
+              </p>
+            </div>
+
+            <div className="space-y-3 text-left">
+              <label className="block text-xs font-semibold text-slate-300">
+                <span className="flex items-center gap-1.5 text-emerald-300">
+                  <Banknote className="size-4" /> Efectivo inicial en caja ($)
+                </span>
+                <input
+                  value={fondo}
+                  onChange={(e) => setFondo(e.target.value.replace(/[^\d.,]/g, ""))}
+                  inputMode="decimal"
+                  placeholder="Ej: 10000"
+                  className={cn(input, "mt-1 w-full text-base")}
+                />
+              </label>
+
+              <label className="block text-xs font-semibold text-slate-300">
+                <span className="flex items-center gap-1.5 text-sky-300">
+                  <Smartphone className="size-4" /> Saldo inicial digital — Mercado Pago / Transf. (opcional)
+                </span>
+                <input
+                  value={saldoDigitalInicial}
+                  onChange={(e) => setSaldoDigitalInicial(e.target.value.replace(/[^\d.,]/g, ""))}
+                  inputMode="decimal"
+                  placeholder="0 (opcional, ej: 25000)"
+                  className={cn(input, "mt-1 w-full text-base focus:border-sky-400")}
+                />
+              </label>
+            </div>
+
+            <button
+              type="button"
+              disabled={abriendoTurno}
+              aria-busy={abriendoTurno}
+              onClick={() => void handleAbrirTurno()}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-bold text-slate-950 transition active:scale-[0.99] disabled:opacity-50"
+            >
+              {abriendoTurno && <Loader2 className="size-4 animate-spin" />}
+              {abriendoTurno ? "Abriendo turno..." : "Abrir turno"}
+            </button>
           </div>
 
-          <div className="space-y-3 text-left">
-            <label className="block text-xs font-semibold text-slate-300">
-              <span className="flex items-center gap-1.5 text-emerald-300">
-                <Banknote className="size-4" /> Efectivo inicial en caja ($)
+          <div className="panel space-y-2.5 p-4 text-left text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-200">
+                <CalendarCheck2 className="size-4 text-emerald-400" />
+                Reporte mensual ({mesObjetivoLabel})
               </span>
-              <input
-                value={fondo}
-                onChange={(e) => setFondo(e.target.value.replace(/[^\d.,]/g, ""))}
-                inputMode="decimal"
-                placeholder="Ej: 10000"
-                className={cn(input, "mt-1 w-full text-base")}
-              />
-            </label>
-
-            <label className="block text-xs font-semibold text-slate-300">
-              <span className="flex items-center gap-1.5 text-sky-300">
-                <Smartphone className="size-4" /> Saldo inicial digital — Mercado Pago / Transf. (opcional)
-              </span>
-              <input
-                value={saldoDigitalInicial}
-                onChange={(e) => setSaldoDigitalInicial(e.target.value.replace(/[^\d.,]/g, ""))}
-                inputMode="decimal"
-                placeholder="0 (opcional, ej: 25000)"
-                className={cn(input, "mt-1 w-full text-base focus:border-sky-400")}
-              />
-            </label>
+              <Link
+                href={
+                  verBitacora
+                    ? `/reportes?r=mes&mes=${mesObjetivoKey}`
+                    : `/ventas?r=mes&mes=${mesObjetivoKey}`
+                }
+                className="text-[11px] font-medium text-emerald-300 hover:underline"
+              >
+                Abrir vista →
+              </Link>
+            </div>
+            <ExportToolbar
+              queryString={`r=mes&mes=${mesObjetivoKey}`}
+              origen={origenExport}
+              compacto
+            />
           </div>
-
-          <button
-            type="button"
-            disabled={abriendoTurno}
-            aria-busy={abriendoTurno}
-            onClick={() => void handleAbrirTurno()}
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 font-bold text-slate-950 transition active:scale-[0.99] disabled:opacity-50"
-          >
-            {abriendoTurno && <Loader2 className="size-4 animate-spin" />}
-            {abriendoTurno ? "Abriendo turno..." : "Abrir turno"}
-          </button>
         </div>
       </div>
     );
@@ -218,6 +295,11 @@ export function CajaScreen({
     try {
       const r = await cerrarTurno(contado);
       if (!r.ok) return toast.error(r.error);
+      setTurnoRecienCerrado({
+        esperado: r.data?.esperado ?? k.esperado,
+        contado,
+        diferencia: r.data?.diferencia ?? 0,
+      });
       toast.success(`Turno cerrado. Diferencia: ${formatARS(r.data?.diferencia ?? 0)}`);
       setPanel("none");
       setConteo({});

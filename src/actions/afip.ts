@@ -8,36 +8,29 @@ import {
   obtenerAfipConfigPrivada,
   obtenerContextoAfip,
 } from "@/lib/afip/client";
+import {
+  resolverPeriodo,
+  type PeriodoParams,
+  type PeriodoResuelto,
+  type RangoPeriodo,
+} from "@/lib/fechas";
+import {
+  calcularResumenHistorial,
+  MAX_ROWS_HISTORIAL,
+  obtenerUltimaVentaAt,
+  paginarConsulta,
+  resumenHistorialVacio,
+} from "@/lib/ventas-consulta";
 import type {
   AfipConfigPublic,
   AfipStatus,
   MetodoPago,
+  ResumenHistorialVentas,
   TicketFiscalData,
   VentaHistorialRow,
 } from "@/types";
 
-export type RangoVentasId = "hoy" | "ayer" | "7d" | "mes";
-
-const AR_OFFSET_MS = 3 * 3600_000;
-
-function limitesFechaAR(rango: RangoVentasId): { desde: Date; hasta: Date } {
-  const ahoraAR = new Date(Date.now() - AR_OFFSET_MS);
-  const inicioHoyUTC =
-    Date.UTC(ahoraAR.getUTCFullYear(), ahoraAR.getUTCMonth(), ahoraAR.getUTCDate()) + AR_OFFSET_MS;
-  const dia = 86400_000;
-  switch (rango) {
-    case "hoy":
-      return { desde: new Date(inicioHoyUTC), hasta: new Date(inicioHoyUTC + dia) };
-    case "ayer":
-      return { desde: new Date(inicioHoyUTC - dia), hasta: new Date(inicioHoyUTC) };
-    case "7d":
-      return { desde: new Date(inicioHoyUTC - 6 * dia), hasta: new Date(inicioHoyUTC + dia) };
-    case "mes": {
-      const ini = Date.UTC(ahoraAR.getUTCFullYear(), ahoraAR.getUTCMonth(), 1) + AR_OFFSET_MS;
-      return { desde: new Date(ini), hasta: new Date(inicioHoyUTC + dia) };
-    }
-  }
-}
+export type RangoVentasId = RangoPeriodo;
 
 /**
  * Devuelve la configuración fiscal pública del comercio actual (nunca expone certificados).
@@ -156,68 +149,105 @@ export async function obtenerComprobanteVenta(
 }
 
 /**
- * Lista el historial de ventas del comercio con su estado fiscal AFIP/ARCA.
+ * Lista el historial de ventas del comercio con su estado fiscal AFIP/ARCA,
+ * paginado sin truncamientos silenciosos y con zona horaria Argentina.
  */
-export async function listarHistorialVentas(rango: RangoVentasId = "hoy"): Promise<{
+export async function listarHistorialVentas(
+  params: PeriodoParams | RangoPeriodo = "mes",
+): Promise<{
   ventas: VentaHistorialRow[];
+  resumen: ResumenHistorialVentas;
+  periodo: PeriodoResuelto;
+  negocioNombre: string;
   afipHabilitado: boolean;
   migrado: boolean;
+  truncado: boolean;
+  ultimaVentaAt: string | null;
   error?: string;
 }> {
+  const periodo = resolverPeriodo(params, "mes");
   const ctx = await obtenerContextoAfip();
   if (!ctx) {
-    return { ventas: [], afipHabilitado: false, migrado: true, error: "No autenticado" };
+    return {
+      ventas: [],
+      resumen: resumenHistorialVacio(),
+      periodo,
+      negocioNombre: "Mi Kiosko Stock",
+      afipHabilitado: false,
+      migrado: true,
+      truncado: false,
+      ultimaVentaAt: null,
+      error: "No autenticado",
+    };
   }
 
   const supabase = await createClient();
-  const { desde, hasta } = limitesFechaAR(rango);
 
-  const [ventasRes, perfilesRes, afipConfig] = await Promise.all([
-    supabase
-      .from("ventas")
-      .select(
-        "id, created_at, total, metodo_pago, estado, usuario_id, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, cae_vencimiento, qr_data, afip_error, receptor_doc_tipo, receptor_doc_nro, receptor_condicion_iva, clientes(nombre), venta_items(nombre_producto, cantidad)",
-      )
-      .eq("tenant_id", ctx.tenantId)
-      .gte("created_at", desde.toISOString())
-      .lt("created_at", hasta.toISOString())
-      .order("created_at", { ascending: false })
-      .limit(300),
+  const consultarVentas = (columnas: string) =>
+    paginarConsulta<Record<string, unknown>>(async (from, to) => {
+      let query = supabase
+        .from("ventas")
+        .select(columnas)
+        .eq("tenant_id", ctx.tenantId);
+
+      if (periodo.desdeIso) query = query.gte("created_at", periodo.desdeIso);
+      if (periodo.hastaIso) query = query.lt("created_at", periodo.hastaIso);
+
+      const res = await query
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to);
+
+      return {
+        data: (res.data as Array<Record<string, unknown>> | null) ?? null,
+        error: res.error ? { code: res.error.code, message: res.error.message } : null,
+      };
+    }, MAX_ROWS_HISTORIAL);
+
+  const [ventasPag, perfilesRes, afipConfig] = await Promise.all([
+    consultarVentas(
+      "id, created_at, total, metodo_pago, estado, usuario_id, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, cae_vencimiento, qr_data, afip_error, receptor_doc_tipo, receptor_doc_nro, receptor_condicion_iva, clientes(nombre), venta_items(nombre_producto, cantidad)",
+    ),
     supabase.from("profiles").select("id, nombre").eq("tenant_id", ctx.tenantId),
     obtenerConfigAfipPublica(),
   ]);
 
-  let filasRaw = ventasRes.data as Array<Record<string, unknown>> | null;
+  let filasRaw = ventasPag.rows;
+  let truncado = ventasPag.truncado;
   let migrado = true;
 
-  if (ventasRes.error) {
-    if (esErrorMigracionPendiente(ventasRes.error)) {
+  if (ventasPag.error) {
+    if (esErrorMigracionPendiente(ventasPag.error)) {
       migrado = false;
-      const fallback = await supabase
-        .from("ventas")
-        .select(
-          "id, created_at, total, metodo_pago, estado, usuario_id, clientes(nombre), venta_items(nombre_producto, cantidad)",
-        )
-        .eq("tenant_id", ctx.tenantId)
-        .gte("created_at", desde.toISOString())
-        .lt("created_at", hasta.toISOString())
-        .order("created_at", { ascending: false })
-        .limit(300);
+      const fallback = await consultarVentas(
+        "id, created_at, total, metodo_pago, estado, usuario_id, clientes(nombre), venta_items(nombre_producto, cantidad)",
+      );
       if (fallback.error) {
         return {
           ventas: [],
+          resumen: resumenHistorialVacio(),
+          periodo,
+          negocioNombre: ctx.negocioNombre,
           afipHabilitado: false,
           migrado: false,
+          truncado: false,
+          ultimaVentaAt: null,
           error: fallback.error.message,
         };
       }
-      filasRaw = (fallback.data ?? []) as Array<Record<string, unknown>>;
+      filasRaw = fallback.rows;
+      truncado = fallback.truncado;
     } else {
       return {
         ventas: [],
+        resumen: resumenHistorialVacio(),
+        periodo,
+        negocioNombre: ctx.negocioNombre,
         afipHabilitado: Boolean(afipConfig?.enabled),
         migrado: true,
-        error: ventasRes.error.message,
+        truncado: false,
+        ultimaVentaAt: null,
+        error: ventasPag.error.message,
       };
     }
   }
@@ -229,45 +259,52 @@ export async function listarHistorialVentas(rango: RangoVentasId = "hoy"): Promi
     ]),
   );
 
-  const ventas: VentaHistorialRow[] = ((filasRaw ?? []) as Array<Record<string, unknown>>).map(
-    (v) => {
-      const cli = v.clientes as { nombre?: string } | null;
-      const items = (v.venta_items as Array<{ nombre_producto: string; cantidad: number }> | null) ?? [];
-      const resumen = items
-        .slice(0, 3)
-        .map((it) => `${it.nombre_producto} ×${Number(it.cantidad)}`)
-        .join(", ");
-      const extra = items.length > 3 ? ` (+${items.length - 3})` : "";
+  const ventas: VentaHistorialRow[] = filasRaw.map((v) => {
+    const cli = v.clientes as { nombre?: string } | null;
+    const items = (v.venta_items as Array<{ nombre_producto: string; cantidad: number }> | null) ?? [];
+    const resumenItems = items
+      .slice(0, 3)
+      .map((it) => `${it.nombre_producto} ×${Number(it.cantidad)}`)
+      .join(", ");
+    const extra = items.length > 3 ? ` (+${items.length - 3})` : "";
 
-      return {
-        id: String(v.id),
-        created_at: String(v.created_at),
-        total: Number(v.total ?? 0),
-        metodo_pago: v.metodo_pago as MetodoPago,
-        estado: (v.estado as "completada" | "anulada") ?? "completada",
-        usuario: nombres.get(String(v.usuario_id)) ?? "Usuario",
-        cliente: cli?.nombre ?? null,
-        items_resumen: items.length ? `${resumen}${extra}` : "Sin detalle",
-        cantidad_items: items.length,
-        afip_status: ((v.afip_status as AfipStatus | undefined) ?? "none") as AfipStatus,
-        tipo_comprobante: v.tipo_comprobante != null ? Number(v.tipo_comprobante) : null,
-        punto_venta: v.punto_venta != null ? Number(v.punto_venta) : null,
-        numero_comprobante: v.numero_comprobante != null ? Number(v.numero_comprobante) : null,
-        cae: (v.cae as string | null | undefined) ?? null,
-        cae_vencimiento: (v.cae_vencimiento as string | null | undefined) ?? null,
-        qr_data: (v.qr_data as string | null | undefined) ?? null,
-        afip_error: (v.afip_error as string | null | undefined) ?? null,
-        receptor_doc_tipo: v.receptor_doc_tipo != null ? Number(v.receptor_doc_tipo) : null,
-        receptor_doc_nro: (v.receptor_doc_nro as string | null | undefined) ?? null,
-        receptor_condicion_iva:
-          v.receptor_condicion_iva != null ? Number(v.receptor_condicion_iva) : null,
-      };
-    },
-  );
+    return {
+      id: String(v.id),
+      created_at: String(v.created_at),
+      total: Number(v.total ?? 0),
+      metodo_pago: v.metodo_pago as MetodoPago,
+      estado: (v.estado as "completada" | "anulada") ?? "completada",
+      usuario: nombres.get(String(v.usuario_id)) ?? "Usuario",
+      cliente: cli?.nombre ?? null,
+      items_resumen: items.length ? `${resumenItems}${extra}` : "Sin detalle",
+      cantidad_items: items.length,
+      afip_status: ((v.afip_status as AfipStatus | undefined) ?? "none") as AfipStatus,
+      tipo_comprobante: v.tipo_comprobante != null ? Number(v.tipo_comprobante) : null,
+      punto_venta: v.punto_venta != null ? Number(v.punto_venta) : null,
+      numero_comprobante: v.numero_comprobante != null ? Number(v.numero_comprobante) : null,
+      cae: (v.cae as string | null | undefined) ?? null,
+      cae_vencimiento: (v.cae_vencimiento as string | null | undefined) ?? null,
+      qr_data: (v.qr_data as string | null | undefined) ?? null,
+      afip_error: (v.afip_error as string | null | undefined) ?? null,
+      receptor_doc_tipo: v.receptor_doc_tipo != null ? Number(v.receptor_doc_tipo) : null,
+      receptor_doc_nro: (v.receptor_doc_nro as string | null | undefined) ?? null,
+      receptor_condicion_iva:
+        v.receptor_condicion_iva != null ? Number(v.receptor_condicion_iva) : null,
+    };
+  });
+
+  const resumen = calcularResumenHistorial(ventas);
+  const ultimaVentaAt =
+    ventas.length === 0 ? await obtenerUltimaVentaAt(supabase, ctx.tenantId) : null;
 
   return {
     ventas,
+    resumen,
+    periodo,
+    negocioNombre: ctx.negocioNombre,
     afipHabilitado: Boolean(afipConfig?.enabled),
     migrado,
+    truncado,
+    ultimaVentaAt,
   };
 }

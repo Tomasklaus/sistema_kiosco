@@ -5,7 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FileText,
   Loader2,
@@ -15,18 +18,26 @@ import {
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
-import { obtenerComprobanteVenta, type RangoVentasId } from "@/actions/afip";
+import { obtenerComprobanteVenta } from "@/actions/afip";
 import { TicketFiscalModal } from "@/components/facturacion/ticket-fiscal-modal";
+import { CierreMensualBanner } from "@/components/reportes/cierre-mensual-banner";
+import { ExportToolbar } from "@/components/reportes/export-toolbar";
+import { PeriodoSelector } from "@/components/reportes/periodo-selector";
 import { formatearComprobante, infoComprobante } from "@/lib/afip/fiscal";
+import {
+  claveMesAR,
+  formatFechaAR,
+  formatFechaHoraAR,
+  type InfoCierreMensual,
+  type PeriodoResuelto,
+} from "@/lib/fechas";
 import { cn, formatARS } from "@/lib/utils";
-import type { MetodoPago, TicketFiscalData, VentaHistorialRow } from "@/types";
-
-const RANGOS: { id: RangoVentasId; label: string }[] = [
-  { id: "hoy", label: "Hoy" },
-  { id: "ayer", label: "Ayer" },
-  { id: "7d", label: "Últimos 7 días" },
-  { id: "mes", label: "Este Mes" },
-];
+import type {
+  MetodoPago,
+  ResumenHistorialVentas,
+  TicketFiscalData,
+  VentaHistorialRow,
+} from "@/types";
 
 type FiltroPago = "todos" | MetodoPago;
 
@@ -37,33 +48,41 @@ const METODO_LABEL: Record<MetodoPago, string> = {
   cuenta_corriente: "Cta. Corriente",
 };
 
-function formatFechaHoraAR(iso: string): string {
-  return new Date(iso).toLocaleString("es-AR", {
-    timeZone: "America/Argentina/Buenos_Aires",
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+const PAGE_SIZE_CLIENT = 50;
 
 export function HistorialVentasPanel({
   ventas,
-  rango,
+  resumen,
+  periodo,
+  cierreMensual,
+  truncado = false,
+  ultimaVentaAt = null,
+  error,
 }: {
   ventas: VentaHistorialRow[];
-  rango: RangoVentasId;
+  resumen: ResumenHistorialVentas;
+  periodo: PeriodoResuelto;
+  negocioNombre: string;
+  cierreMensual: InfoCierreMensual;
   afipHabilitado?: boolean;
   migrado?: boolean;
+  truncado?: boolean;
+  ultimaVentaAt?: string | null;
   error?: string;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [filtroPago, setFiltroPago] = useState<FiltroPago>("todos");
   const [q, setQ] = useState("");
+  const [pagina, setPagina] = useState(1);
   const [procesandoId, setProcesandoId] = useState<string | null>(null);
   const [abriendoTicketId, setAbriendoTicketId] = useState<string | null>(null);
   const [ticketModal, setTicketModal] = useState<TicketFiscalData | null>(null);
+
+  const navegar = (url: string) => {
+    setPagina(1);
+    start(() => router.push(url));
+  };
 
   const filtradas = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -87,17 +106,10 @@ export function HistorialVentasPanel({
     });
   }, [ventas, filtroPago, q]);
 
-  const kpis = useMemo(() => {
-    let totalCobrado = 0;
-    let completadas = 0;
-    for (const v of ventas) {
-      if (v.estado === "completada") {
-        totalCobrado += Number(v.total);
-        completadas += 1;
-      }
-    }
-    return { totalCobrado, completadas };
-  }, [ventas]);
+  const totalPaginas = Math.max(1, Math.ceil(filtradas.length / PAGE_SIZE_CLIENT));
+  const paginaSegura = Math.min(pagina, totalPaginas);
+  const inicioIdx = (paginaSegura - 1) * PAGE_SIZE_CLIENT;
+  const visibles = filtradas.slice(inicioIdx, inicioIdx + PAGE_SIZE_CLIENT);
 
   const verTicket = async (ventaId: string) => {
     setAbriendoTicketId(ventaId);
@@ -138,6 +150,8 @@ export function HistorialVentasPanel({
     }
   };
 
+  const ultimaVentaMes = ultimaVentaAt ? claveMesAR(ultimaVentaAt) : null;
+
   return (
     <div
       className={cn(
@@ -145,35 +159,64 @@ export function HistorialVentasPanel({
         pending && "opacity-70",
       )}
     >
-      {/* Cabecera y rangos */}
+      {/* Cabecera y exportación */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs uppercase tracking-wider text-slate-500">
             Historial de Ventas y Ticket X
           </p>
           <p className="text-sm text-slate-300">
-            Consultá tus ventas e imprimí comprobantes internos (Ticket X) en formato térmico 80mm
-            o PDF A4.
+            Consultá ventas de cualquier día, semana, mes o año, imprimí Ticket X y descargá tu
+            reporte en Excel o PDF.
           </p>
         </div>
 
-        <div className="flex gap-1 rounded-xl bg-white/5 p-1">
-          {RANGOS.map((r) => (
-            <button
-              key={r.id}
-              onClick={() => start(() => router.push(`/ventas?r=${r.id}`))}
-              className={cn(
-                "rounded-lg px-3 py-1.5 text-xs sm:text-sm transition",
-                rango === r.id
-                  ? "bg-emerald-500 font-semibold text-slate-950"
-                  : "text-slate-400 hover:text-white",
-              )}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
+        <ExportToolbar
+          queryString={periodo.queryString}
+          origen="ventas"
+          metodoFiltro={filtroPago}
+          disabled={Boolean(error)}
+        />
       </div>
+
+      {/* Selector de rango completo */}
+      <PeriodoSelector
+        basePath="/ventas"
+        periodo={periodo}
+        pending={pending}
+        onNavigate={navegar}
+      />
+
+      {/* Atajo cierre mensual */}
+      <CierreMensualBanner
+        basePath="/ventas"
+        origen="ventas"
+        info={cierreMensual}
+        periodoActual={periodo}
+        onNavigate={navegar}
+      />
+
+      {/* Error visible (nunca silencioso) */}
+      {error && (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-red-500/40 bg-red-500/15 px-4 py-3 text-xs text-red-200">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red-400" />
+          <div>
+            <p className="font-bold text-white">No se pudo cargar el historial de ventas</p>
+            <p className="mt-0.5 text-red-200/90">{error}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Aviso de límite de registros */}
+      {truncado && (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+          <span>
+            Este rango supera las 10.000 operaciones; se muestran las 10.000 más recientes. Usá un
+            rango más acotado o descargá el reporte en Excel para consultar hasta 25.000 registros.
+          </span>
+        </div>
+      )}
 
       {/* Aviso de próxima habilitación de AFIP/ARCA */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
@@ -197,52 +240,85 @@ export function HistorialVentasPanel({
         </Link>
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* KPIs del período */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         <div className="panel p-4">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Ventas del período
+            Ventas del período ({periodo.label})
           </p>
           <p className="mt-1 text-2xl font-extrabold text-emerald-400">
-            {formatARS(kpis.totalCobrado)}
+            {formatARS(resumen.totalCompletadas)}
           </p>
-          <p className="text-[11px] text-slate-500">{kpis.completadas} operaciones completadas</p>
+          <p className="text-[11px] text-slate-400">
+            {resumen.cantidadCompletadas} completadas · Ticket prom.{" "}
+            <b className="text-slate-200">{formatARS(resumen.ticketPromedio)}</b>
+          </p>
+          {resumen.cantidadAnuladas > 0 && (
+            <p className="mt-0.5 text-[11px] text-red-300">
+              {resumen.cantidadAnuladas} anuladas ({formatARS(resumen.totalAnuladas)})
+            </p>
+          )}
+        </div>
+
+        <div className="panel p-4">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Desglose por medio de pago
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+            {(
+              [
+                ["efectivo", "Efectivo", "text-emerald-300"],
+                ["mercadopago", "Mercado Pago", "text-sky-300"],
+                ["tarjeta", "Tarjeta", "text-cyan-300"],
+                ["cuenta_corriente", "Cta. Cte.", "text-violet-300"],
+              ] as const
+            ).map(([key, lbl, color]) => (
+              <div key={key} className="flex items-baseline justify-between gap-1">
+                <span className="text-slate-400 truncate">
+                  {lbl} ({resumen.porMetodo[key].cantidad})
+                </span>
+                <b className={cn("shrink-0 tabular-nums", color)}>
+                  {formatARS(resumen.porMetodo[key].total)}
+                </b>
+              </div>
+            ))}
+          </div>
         </div>
 
         <div className="panel p-4">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             Comprobantes Ticket X
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-sky-300">{kpis.completadas}</p>
-          <p className="text-[11px] text-slate-500">Listos para imprimir en 80mm / PDF</p>
-        </div>
-
-        <div className="panel p-4">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Facturación AFIP / ARCA
+          <p className="mt-1 text-2xl font-extrabold text-sky-300">
+            {resumen.cantidadCompletadas}
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-amber-300">Próximamente</p>
-          <p className="text-[11px] text-slate-500">Se habilitará en una próxima actualización</p>
+          <p className="text-[11px] text-slate-400">Listos para imprimir en 80mm / PDF A4</p>
         </div>
       </div>
 
       {/* Filtros por medio de pago y búsqueda */}
       <div className="panel flex flex-wrap items-center gap-2 p-3">
         <div className="flex flex-wrap gap-1">
-          {([
-            { id: "todos", label: "Todas" },
-            { id: "efectivo", label: "Efectivo" },
-            { id: "mercadopago", label: "Mercado Pago" },
-            { id: "tarjeta", label: "Tarjeta" },
-            { id: "cuenta_corriente", label: "Cta. Corriente" },
-          ] as const).map((f) => (
+          {(
+            [
+              { id: "todos", label: "Todas" },
+              { id: "efectivo", label: "Efectivo" },
+              { id: "mercadopago", label: "Mercado Pago" },
+              { id: "tarjeta", label: "Tarjeta" },
+              { id: "cuenta_corriente", label: "Cta. Corriente" },
+            ] as const
+          ).map((f) => (
             <button
               key={f.id}
-              onClick={() => setFiltroPago(f.id)}
+              type="button"
+              onClick={() => {
+                setFiltroPago(f.id);
+                setPagina(1);
+              }}
               className={cn(
                 "rounded-lg px-2.5 py-1.5 text-xs font-medium transition",
                 filtroPago === f.id
-                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                  ? "border border-emerald-500/30 bg-emerald-500/20 text-emerald-300"
                   : "bg-white/5 text-slate-400 hover:text-white",
               )}
             >
@@ -255,7 +331,10 @@ export function HistorialVentasPanel({
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-500" />
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPagina(1);
+            }}
             placeholder="Buscar producto, operador, cliente o ref..."
             className="w-full rounded-xl border border-white/10 bg-black/40 py-1.5 pl-8 pr-3 text-xs text-white outline-none focus:border-emerald-400"
           />
@@ -265,132 +344,199 @@ export function HistorialVentasPanel({
       {/* Listado */}
       <div className="panel overflow-hidden">
         {!filtradas.length ? (
-          <div className="py-12 text-center text-sm text-slate-500">
-            No se encontraron ventas para los filtros seleccionados.
-          </div>
-        ) : (
-          <div className="divide-y divide-white/5">
-            {filtradas.map((v) => {
-              const comp = infoComprobante(v.tipo_comprobante);
-              const nroFmt =
-                v.punto_venta && v.numero_comprobante
-                  ? formatearComprobante(v.punto_venta, v.numero_comprobante)
-                  : null;
-              const cargandoAfip = procesandoId === v.id;
-              const cargandoTicket = abriendoTicketId === v.id;
-              const puedeReintentar =
-                v.estado === "completada" &&
-                (v.afip_status === "error" || v.afip_status === "pending");
-
-              return (
-                <div
-                  key={v.id}
-                  className="flex flex-col gap-3 p-4 hover:bg-white/[0.02] lg:flex-row lg:items-center lg:justify-between"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        suppressHydrationWarning
-                        className="font-mono text-xs text-slate-400"
-                      >
-                        {formatFechaHoraAR(v.created_at)}
-                      </span>
-                      <span className="rounded bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                        {METODO_LABEL[v.metodo_pago] ?? v.metodo_pago}
-                      </span>
-                      <span className="text-xs text-slate-400">· {v.usuario}</span>
-                      {v.cliente && (
-                        <span className="text-xs text-sky-300">· {v.cliente}</span>
-                      )}
-                      {v.estado === "anulada" && (
-                        <span className="rounded bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-300">
-                          ANULADA
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="truncate text-sm font-medium text-white">{v.items_resumen}</p>
-
-                    {/* Estado del comprobante */}
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      {v.afip_status === "authorized" && (
-                        <>
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                            <CheckCircle2 className="size-3" />
-                            {comp.nombre} {nroFmt}
-                          </span>
-                          <span className="font-mono text-[11px] text-slate-300">
-                            CAE: <b>{v.cae}</b>
-                          </span>
-                        </>
-                      )}
-
-                      {v.afip_status === "error" && (
-                        <span
-                          className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-red-300"
-                          title={v.afip_error ?? undefined}
-                        >
-                          <AlertTriangle className="size-3" />
-                          Error AFIP{v.afip_error ? `: ${v.afip_error.slice(0, 75)}` : ""}
-                        </span>
-                      )}
-
-                      {v.afip_status === "pending" && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                          <Clock className="size-3" />
-                          Emisión pendiente en AFIP
-                        </span>
-                      )}
-
-                      {v.afip_status === "none" && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-slate-300">
-                          <FileText className="size-3" />
-                          Ticket X (Comprobante interno)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Monto y acciones */}
-                  <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
-                    <span className="mr-2 text-lg font-extrabold text-emerald-400">
-                      {formatARS(v.total)}
-                    </span>
-
-                    {puedeReintentar && (
-                      <button
-                        type="button"
-                        onClick={() => void reintentarFactura(v.id)}
-                        disabled={cargandoAfip}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-300 disabled:opacity-50"
-                      >
-                        {cargandoAfip ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <RefreshCw className="size-3.5" />
-                        )}
-                        {cargandoAfip ? "Reintentando..." : "Reintentar Factura"}
-                      </button>
-                    )}
-
+          <div className="space-y-3 px-4 py-12 text-center text-sm text-slate-400">
+            <p>No se encontraron ventas para el período o filtros seleccionados.</p>
+            {!error && ventas.length === 0 && ultimaVentaAt && (
+              <div className="mx-auto flex max-w-lg flex-col items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-xs">
+                <p className="flex items-center gap-1.5 text-slate-300">
+                  <CalendarClock className="size-4 text-emerald-400" />
+                  Tu última venta registrada fue el <b>{formatFechaAR(ultimaVentaAt)}</b>.
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {ultimaVentaMes && (
                     <button
                       type="button"
-                      onClick={() => void verTicket(v.id)}
-                      disabled={cargandoTicket}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/10 disabled:opacity-50"
+                      onClick={() => navegar(`/ventas?r=mes&mes=${ultimaVentaMes}`)}
+                      className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:brightness-110"
                     >
-                      {cargandoTicket ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Printer className="size-3.5" />
-                      )}
-                      {v.afip_status === "authorized" ? "Ver Factura" : "Ticket X"}
+                      Ver ese mes
                     </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navegar("/ventas?r=todo")}
+                    className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/10"
+                  >
+                    Ver todo el historial
+                  </button>
                 </div>
-              );
-            })}
+              </div>
+            )}
           </div>
+        ) : (
+          <>
+            <div className="divide-y divide-white/5">
+              {visibles.map((v) => {
+                const comp = infoComprobante(v.tipo_comprobante);
+                const nroFmt =
+                  v.punto_venta && v.numero_comprobante
+                    ? formatearComprobante(v.punto_venta, v.numero_comprobante)
+                    : null;
+                const cargandoAfip = procesandoId === v.id;
+                const cargandoTicket = abriendoTicketId === v.id;
+                const puedeReintentar =
+                  v.estado === "completada" &&
+                  (v.afip_status === "error" || v.afip_status === "pending");
+
+                return (
+                  <div
+                    key={v.id}
+                    className="flex flex-col gap-3 p-4 hover:bg-white/[0.02] lg:flex-row lg:items-center lg:justify-between"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          suppressHydrationWarning
+                          className="font-mono text-xs text-slate-400"
+                        >
+                          {formatFechaHoraAR(v.created_at)}
+                        </span>
+                        <span className="rounded bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                          {METODO_LABEL[v.metodo_pago] ?? v.metodo_pago}
+                        </span>
+                        <span className="text-xs text-slate-400">· {v.usuario}</span>
+                        {v.cliente && (
+                          <span className="text-xs text-sky-300">· {v.cliente}</span>
+                        )}
+                        {v.estado === "anulada" && (
+                          <span className="rounded bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-300">
+                            ANULADA
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="truncate text-sm font-medium text-white">
+                        {v.items_resumen}
+                      </p>
+
+                      {/* Estado del comprobante */}
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        {v.afip_status === "authorized" && (
+                          <>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                              <CheckCircle2 className="size-3" />
+                              {comp.nombre} {nroFmt}
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-300">
+                              CAE: <b>{v.cae}</b>
+                            </span>
+                          </>
+                        )}
+
+                        {v.afip_status === "error" && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-red-300"
+                            title={v.afip_error ?? undefined}
+                          >
+                            <AlertTriangle className="size-3" />
+                            Error AFIP{v.afip_error ? `: ${v.afip_error.slice(0, 75)}` : ""}
+                          </span>
+                        )}
+
+                        {v.afip_status === "pending" && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                            <Clock className="size-3" />
+                            Emisión pendiente en AFIP
+                          </span>
+                        )}
+
+                        {v.afip_status === "none" && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-slate-300">
+                            <FileText className="size-3" />
+                            Ticket X (Comprobante interno)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Monto y acciones */}
+                    <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
+                      <span
+                        className={cn(
+                          "mr-2 text-lg font-extrabold",
+                          v.estado === "anulada"
+                            ? "text-red-400 line-through"
+                            : "text-emerald-400",
+                        )}
+                      >
+                        {formatARS(v.total)}
+                      </span>
+
+                      {puedeReintentar && (
+                        <button
+                          type="button"
+                          onClick={() => void reintentarFactura(v.id)}
+                          disabled={cargandoAfip}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-300 disabled:opacity-50"
+                        >
+                          {cargandoAfip ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="size-3.5" />
+                          )}
+                          {cargandoAfip ? "Reintentando..." : "Reintentar Factura"}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void verTicket(v.id)}
+                        disabled={cargandoTicket}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/10 disabled:opacity-50"
+                      >
+                        {cargandoTicket ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Printer className="size-3.5" />
+                        )}
+                        {v.afip_status === "authorized" ? "Ver Factura" : "Ticket X"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {totalPaginas > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-3 text-xs text-slate-400">
+                <span>
+                  Mostrando {inicioIdx + 1}–{Math.min(inicioIdx + PAGE_SIZE_CLIENT, filtradas.length)} de{" "}
+                  <b className="text-white">{filtradas.length}</b> ventas
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={paginaSegura <= 1}
+                    onClick={() => setPagina((p) => Math.max(1, p - 1))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-white transition hover:bg-white/10 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="size-3.5" /> Anterior
+                  </button>
+                  <span className="px-2 text-slate-300">
+                    Página {paginaSegura} / {totalPaginas}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={paginaSegura >= totalPaginas}
+                    onClick={() => setPagina((p) => Math.min(totalPaginas, p + 1))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-white transition hover:bg-white/10 disabled:opacity-40"
+                  >
+                    Siguiente <ChevronRight className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 

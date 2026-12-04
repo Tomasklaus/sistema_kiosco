@@ -1,5 +1,7 @@
 // Tipos de dominio (reflejan supabase/migrations/0001_schema_inicial.sql).
 // Más adelante se pueden reemplazar por `supabase gen types typescript`.
+import type { PeriodoResuelto } from "@/lib/fechas";
+
 export type MetodoPago = "efectivo" | "mercadopago" | "tarjeta" | "cuenta_corriente";
 /** Un egreso nunca se paga "a cuenta corriente". */
 export type MetodoPagoEgreso = Exclude<MetodoPago, "cuenta_corriente">;
@@ -219,12 +221,45 @@ export interface ClienteConMovs {
   movimientos_cuenta: MovCuentaRow[];
 }
 
+export interface ResumenPagoMetodo {
+  total: number;
+  cantidad: number;
+}
+
+export interface PuntoEvolucion {
+  clave: string;
+  etiqueta: string;
+  total: number;
+  cantidad: number;
+}
+
+export interface ResumenHistorialVentas {
+  totalCompletadas: number;
+  cantidadCompletadas: number;
+  ticketPromedio: number;
+  cantidadAnuladas: number;
+  totalAnuladas: number;
+  porMetodo: Record<MetodoPago, ResumenPagoMetodo>;
+}
+
 export interface ReporteData {
   total: number;
   horas: number[]; // 24 posiciones, monto vendido por hora
   pagos: Record<MetodoPago, number>;
   topUnidades: [string, number][];
   topRentabilidad: [string, number][];
+  periodo: PeriodoResuelto;
+  negocioNombre: string;
+  cantidadVentas: number;
+  ticketPromedio: number;
+  cantidadAnuladas: number;
+  totalAnuladas: number;
+  gananciaBruta: number;
+  pagosCantidad: Record<MetodoPago, number>;
+  evolucion: PuntoEvolucion[];
+  ultimaVentaAt: string | null;
+  truncado: boolean;
+  error?: string;
 }
 
 // =========================================================
