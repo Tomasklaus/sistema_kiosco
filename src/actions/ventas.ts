@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { registrarVentaConIdempotencia } from "@/lib/ventas-registro";
 import type { ActionResult, MetodoPago } from "@/types";
 
 /**
@@ -11,37 +11,34 @@ import type { ActionResult, MetodoPago } from "@/types";
  * Acá sólo se descarta lo obviamente inválido (NaN, 0 o negativo); la
  * validación definitiva —enteros para productos por unidad, hasta gramos para
  * los pesables— y el descuento de stock los hace `registrar_venta` en la base
- * (migración 0010), que es la única fuente de verdad.
+ * (migraciones 0010 / 0017), que es la única fuente de verdad.
  */
 export async function registrarVenta(
   items: { producto_id: string; cantidad: number }[],
   metodo: MetodoPago,
   montoRecibido?: number,
-  clienteId?: string
+  clienteId?: string,
+  options?: {
+    idempotencyKey?: string;
+    offlineCreatedAt?: string | null;
+    isOfflineSync?: boolean;
+  },
 ): Promise<ActionResult<string>> {
-  if (!Array.isArray(items) || items.length === 0) {
-    return { ok: false, error: "La venta no tiene items" };
-  }
-
-  const limpios = items.map((i) => ({
-    producto_id: i.producto_id,
-    // 3 decimales = gramos; se corta la cola binaria (0.1 + 0.2 → 0.3).
-    cantidad: Math.round(Number(i.cantidad) * 1000) / 1000,
-  }));
-
-  if (limpios.some((i) => !i.producto_id || !Number.isFinite(i.cantidad) || i.cantidad <= 0)) {
-    return { ok: false, error: "Hay productos con una cantidad inválida" };
-  }
-
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("registrar_venta", {
-    p_items: limpios,
-    p_metodo: metodo,
-    p_monto_recibido: montoRecibido ?? null,
-    p_cliente_id: clienteId ?? null,
+  const res = await registrarVentaConIdempotencia({
+    items,
+    metodo,
+    montoRecibido: montoRecibido ?? null,
+    clienteId: clienteId ?? null,
+    idempotencyKey: options?.idempotencyKey ?? null,
+    offlineCreatedAt: options?.offlineCreatedAt ?? null,
+    isOfflineSync: options?.isOfflineSync ?? false,
   });
-  if (error) return { ok: false, error: error.message };
+
+  if (!res.ok || !res.data) {
+    return { ok: false, error: res.error ?? "No se pudo registrar la venta" };
+  }
+
   revalidatePath("/", "layout");
-  return { ok: true, data: data as string };
+  return { ok: true, data: res.data };
 }
 

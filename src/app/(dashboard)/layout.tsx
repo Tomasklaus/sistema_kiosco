@@ -21,6 +21,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <AppShell
       esAdmin={esAdmin}
+      tenantId={sesion.tenantId}
+      usuarioId={sesion.id}
       rolUsuario={sesion.rol}
       nombreUsuario={sesion.nombre ?? sesion.email}
       nombreNegocio={sesion.negocio}

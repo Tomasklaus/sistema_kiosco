@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { logout } from "@/actions/auth";
 import type { EstadoSuscripcion } from "@/actions/configuracion";
+import { ConnectionStatusPill } from "@/components/offline/connection-status-pill";
+import { OfflineSyncProvider } from "@/components/offline/offline-sync-provider";
 import { MODULOS_POR_ROL, ROL_LABEL } from "@/lib/permisos";
 import { cn } from "@/lib/utils";
 import type { RolUsuario } from "@/types";
@@ -53,6 +55,8 @@ const titles: Record<string, string> = {
 export function AppShell({
   children,
   esAdmin = false,
+  tenantId = "",
+  usuarioId = "",
   rolUsuario = "owner",
   nombreUsuario = "Usuario",
   nombreNegocio = "Mi Kiosco",
@@ -60,6 +64,8 @@ export function AppShell({
 }: {
   children: React.ReactNode;
   esAdmin?: boolean;
+  tenantId?: string;
+  usuarioId?: string;
   rolUsuario?: RolUsuario;
   nombreUsuario?: string;
   nombreNegocio?: string;
@@ -91,7 +97,8 @@ export function AppShell({
   const rolLabel = ROL_LABEL[rolUsuario] ?? rolUsuario;
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[#0b1020]" onClick={cerrarModales}>
+    <OfflineSyncProvider tenantId={tenantId} usuarioId={usuarioId}>
+      <div className="flex h-dvh w-full overflow-hidden bg-[#0b1020]" onClick={cerrarModales}>
       {/* Backdrop para mobile drawer */}
       {mobileNavOpen && (
         <div
@@ -181,6 +188,9 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 md:gap-3 text-slate-400" onClick={e => e.stopPropagation()}>
+            {/* Indicador de conectividad y cola de ventas offline */}
+            <ConnectionStatusPill />
+
             {/* Pill de período de prueba o alerta de suscripción */}
             {suscripcion && !esAdmin && (
               suscripcion.operativa && suscripcion.estado === "prueba" ? (
@@ -306,5 +316,6 @@ export function AppShell({
         </nav>
       </div>
     </div>
+    </OfflineSyncProvider>
   );
 }

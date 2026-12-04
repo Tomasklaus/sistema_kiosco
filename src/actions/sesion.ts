@@ -7,6 +7,7 @@ import type { RolUsuario } from "@/types";
 
 export interface Sesion {
   id: string;
+  tenantId: string;
   email: string;
   nombre: string | null;
   rol: RolUsuario;
@@ -71,6 +72,7 @@ const cargarSesionCached = cache(async (): Promise<Sesion | null> => {
 
   return {
     id: user.id,
+    tenantId,
     email: user.email ?? "",
     nombre: data.nombre,
     rol: data.rol as RolUsuario,

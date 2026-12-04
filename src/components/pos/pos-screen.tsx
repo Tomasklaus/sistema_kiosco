@@ -7,6 +7,7 @@ import {
   Banknote,
   BookUser,
   Camera,
+  CloudUpload,
   CreditCard,
   Handshake,
   Loader2,
@@ -17,28 +18,41 @@ import {
   Printer,
   Radio,
   ReceiptText,
+  RefreshCw,
   Scale,
   Search,
   Trash2,
   Receipt,
   Grid,
+  WifiOff,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { registrarVenta } from "@/actions/ventas";
 import { obtenerComprobanteVenta } from "@/actions/afip";
 import { abrirTurno } from "@/actions/caja";
 import { cantidadItem, useCartItems, useCartStore } from "@/stores/cart-store";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
+import { useOfflineSync } from "@/components/offline/offline-sync-provider";
 import { CameraScanner } from "@/components/barcode/camera-scanner";
 import { ProductoFormModal } from "@/components/inventario/producto-form-modal";
 import { PesoModal } from "@/components/pos/peso-modal";
 import { TicketFiscalModal } from "@/components/facturacion/ticket-fiscal-modal";
 import { beepError, beepOk, buscarPorCodigo, normalizarCodigo } from "@/lib/barcode";
 import { limpiarDigitos, validarCuit } from "@/lib/afip/fiscal";
+import {
+  getCatalogCache,
+  saveCatalogCache,
+  type CachedCatalog,
+  type OfflineSaleRecord,
+} from "@/lib/offline/db";
+import {
+  enviarVentaAlServidor,
+  refrescarCatalogoOnline,
+  type CatalogoRemoto,
+} from "@/lib/offline/sync-client";
 import { esPesable } from "@/lib/producto-ui";
 import { textoDetalleLinea, textoStock } from "@/lib/pesables";
-import { cn, formatARS, formatCantidad, parseNumeroPositivo } from "@/lib/utils";
+import { cn, formatARS, formatCantidad, nuevoIdOperacion, parseNumeroPositivo } from "@/lib/utils";
 import type { MetodosPagoNegocio } from "@/actions/configuracion";
 import type {
   AfipConfigPublic,
@@ -75,6 +89,9 @@ export function PosScreen({
   metodosActivos = { efectivo: true, mercadopago: true, tarjeta: true, cuenta_corriente: true },
   afipConfig = null,
   nombreNegocio = "Mi Kiosco",
+  tenantId = "",
+  usuarioId = "",
+  catalogoOnlineOk = true,
 }: {
   productos: ProductoUI[];
   categorias?: { id: string; nombre: string }[];
@@ -88,8 +105,26 @@ export function PosScreen({
   afipConfig?: AfipConfigPublic | null;
   /** Nombre del comercio para el Ticket X cuando aún no se cargó AFIP. */
   nombreNegocio?: string;
+  tenantId?: string;
+  usuarioId?: string;
+  catalogoOnlineOk?: boolean;
 }) {
   const router = useRouter();
+  const {
+    tenantId: ctxTenantId,
+    usuarioId: ctxUsuarioId,
+    isOnline,
+    isSyncing,
+    pendingCount,
+    pendingQtyByProduct,
+    enqueueSale,
+    syncNow,
+  } = useOfflineSync();
+  const effectiveTenantId = tenantId || ctxTenantId;
+  const effectiveUsuarioId = usuarioId || ctxUsuarioId;
+
+  const [catalogoCache, setCatalogoCache] = useState<CachedCatalog | null>(null);
+  const [catalogoRemoto, setCatalogoRemoto] = useState<CatalogoRemoto | null>(null);
   const [abriendoTurno, setAbriendoTurno] = useState(false);
   const abriendoTurnoRef = useRef(false);
   // Estado propio del cobro: la transición de React puede quedar "pendiente" por
@@ -136,20 +171,118 @@ export function PosScreen({
 
   const searchRef = useRef<HTMLInputElement>(null);
 
+  // Sincronizar catálogo local (IndexedDB) al cargar online y leer respaldo cuando falla la red
+  useEffect(() => {
+    if (!effectiveTenantId) return;
+    let active = true;
+
+    if (catalogoOnlineOk) {
+      void saveCatalogCache({
+        tenant_id: effectiveTenantId,
+        productos,
+        categorias,
+        clientes,
+        turno_abierto: turnoAbierto,
+        updated_at: new Date().toISOString(),
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    void (async () => {
+      const cached = await getCatalogCache(effectiveTenantId);
+      if (active && cached) {
+        setCatalogoCache(cached);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [effectiveTenantId, catalogoOnlineOk, productos, categorias, clientes, turnoAbierto]);
+
+  // Al recuperar internet luego de iniciar con caché local, refrescar catálogo desde el servidor
+  const prevOnlineRef = useRef(isOnline);
+  useEffect(() => {
+    const pasoAOnline = !prevOnlineRef.current && isOnline;
+    prevOnlineRef.current = isOnline;
+    if (!effectiveTenantId || !isOnline) return;
+    if (!pasoAOnline && catalogoOnlineOk) return;
+
+    let active = true;
+    void (async () => {
+      const remoto = await refrescarCatalogoOnline();
+      if (!active || !remoto) return;
+      setCatalogoRemoto(remoto);
+      await saveCatalogCache({
+        tenant_id: effectiveTenantId,
+        productos: remoto.productos,
+        categorias: remoto.categorias,
+        clientes: remoto.clientes,
+        turno_abierto: remoto.turnoAbierto,
+        updated_at: new Date().toISOString(),
+      });
+      router.refresh();
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [isOnline, catalogoOnlineOk, effectiveTenantId, router]);
+
+  const usandoCacheLocal = !catalogoRemoto && !catalogoOnlineOk && Boolean(catalogoCache);
+  const baseProductos = useMemo(
+    () =>
+      catalogoRemoto?.productos ??
+      (catalogoOnlineOk ? productos : catalogoCache?.productos ?? productos),
+    [catalogoRemoto, catalogoOnlineOk, productos, catalogoCache],
+  );
+  const categoriasActivas = useMemo(
+    () =>
+      catalogoRemoto?.categorias ??
+      (catalogoOnlineOk ? categorias : catalogoCache?.categorias ?? categorias),
+    [catalogoRemoto, catalogoOnlineOk, categorias, catalogoCache],
+  );
+  const clientesActivos = useMemo(
+    () =>
+      catalogoRemoto?.clientes ??
+      (catalogoOnlineOk ? clientes : catalogoCache?.clientes ?? clientes),
+    [catalogoRemoto, catalogoOnlineOk, clientes, catalogoCache],
+  );
+  const turnoAbiertoEfectivo = catalogoRemoto
+    ? catalogoRemoto.turnoAbierto
+    : catalogoOnlineOk
+      ? turnoAbierto
+      : (catalogoCache?.turno_abierto ?? turnoAbierto);
+
+  // Descuento optimista en UI para los ítems aún pendientes en la cola offline
+  const productosActivos = useMemo(() => {
+    if (Object.keys(pendingQtyByProduct).length === 0) return baseProductos;
+    return baseProductos.map((p) => {
+      const desc = pendingQtyByProduct[p.id] ?? 0;
+      if (!desc) return p;
+      return {
+        ...p,
+        stock: Math.round((Number(p.stock) - desc) * 1000) / 1000,
+      };
+    });
+  }, [baseProductos, pendingQtyByProduct]);
+
   const totalVenta = total();
   const cantidadItems = items.reduce((a, b) => a + cantidadItem(b), 0);
   const recibidoNum = parseNumeroPositivo(recibido);
   const vuelto = pago === "efectivo" ? Math.max(0, recibidoNum - totalVenta) : 0;
   const falta = recibidoNum < totalVenta;
-  const favoritos = useMemo(() => productos.filter((p) => p.acceso_rapido), [productos]);
+  const favoritos = useMemo(() => productosActivos.filter((p) => p.acceso_rapido), [productosActivos]);
 
   const productosIndex = useMemo(
     () =>
-      productos.map((p) => ({
+      productosActivos.map((p) => ({
         prod: p,
         search: `${p.nombre} ${p.codigo_barras ?? ""} ${p.categoria ?? ""}`.toLowerCase(),
       })),
-    [productos],
+    [productosActivos],
   );
 
   const lista = useMemo(() => {
@@ -197,7 +330,7 @@ export function PosScreen({
     setQuery("");
     setLectura(true);
     setTimeout(() => setLectura(false), 400);
-    const prod = buscarPorCodigo(productos, code);
+    const prod = buscarPorCodigo(productosActivos, code);
     if (!prod) {
       beepError();
       setUltimo(null);
@@ -214,13 +347,13 @@ export function PosScreen({
     agregar(prod);
     setUltimo(prod.nombre);
     if (prod.stock <= 0) toast.warning(`${prod.nombre} figura sin stock`);
-  }, [agregar, camara, productos, router]);
+  }, [agregar, camara, productosActivos, router]);
 
-  useBarcodeScanner(onScan, { enabled: turnoAbierto && !camara && !ticketModal });
+  useBarcodeScanner(onScan, { enabled: turnoAbiertoEfectivo && !camara && !ticketModal });
 
   const buscarEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter" || !query.trim()) return;
-    const porCodigo = buscarPorCodigo(productos, query);
+    const porCodigo = buscarPorCodigo(productosActivos, query);
     const unico = lista.length === 1 ? lista[0] : undefined;
     const prod = porCodigo ?? unico;
     if (prod) { agregar(prod); setUltimo(prod.nombre); setQuery(""); }
@@ -273,7 +406,10 @@ export function PosScreen({
     cobrandoRef.current = true;
     setCobrando(true);
     try {
-      // Sólo la cantidad comprada de cada producto: nunca precios ni totales.
+      const idempotencyKey = nuevoIdOperacion();
+      const createdAt = new Date().toISOString();
+
+      // Sólo la cantidad comprada de cada producto: nunca precios ni totales al servidor.
       const payload = items.map((i) => ({
         producto_id: i.producto.id,
         cantidad: cantidadItem(i),
@@ -281,6 +417,7 @@ export function PosScreen({
       const itemsSnapshot = items.map((i) => {
         const cant = cantidadItem(i);
         return {
+          producto_id: i.producto.id,
           nombre_producto: i.producto.nombre,
           cantidad: cant,
           precio_unitario: i.producto.precio_venta,
@@ -291,24 +428,20 @@ export function PosScreen({
       const vueltoVal =
         pago === "efectivo" && recibidoVal !== null ? Math.max(0, recibidoVal - totalVenta) : null;
 
-      const res = await registrarVenta(
-        payload,
-        pago,
-        recibidoVal !== null ? recibidoVal : undefined,
-        pago === "cuenta_corriente" ? clienteId : undefined
-      );
-      if (!res.ok || !res.data) return toast.error(res.error ?? "No se pudo registrar la venta");
-
-      const ventaId = res.data;
-      const ticketLocal: TicketFiscalData = {
+      const construirTicketLocal = (ventaId: string): TicketFiscalData => ({
         venta_id: ventaId,
-        created_at: new Date().toISOString(),
+        created_at: createdAt,
         total: totalVenta,
         metodo_pago: pago,
         monto_recibido: recibidoVal,
         vuelto: vueltoVal,
         estado_venta: "completada",
-        items: itemsSnapshot,
+        items: itemsSnapshot.map((it) => ({
+          nombre_producto: it.nombre_producto,
+          cantidad: it.cantidad,
+          precio_unitario: it.precio_unitario,
+          subtotal: it.subtotal,
+        })),
         emisor: {
           nombre_negocio: nombreNegocio,
           razon_social: afipConfig?.razon_social ?? null,
@@ -333,16 +466,90 @@ export function PosScreen({
           receptor_condicion_iva: 5,
           afip_emitted_at: null,
         },
-      };
-      setUltimoTicket(ticketLocal);
+      });
 
-      clear();
-      setRecibido("");
-      setClienteId("");
-      setReceptorTipo(99);
-      setReceptorDocNro("");
-      setReceptorCondIva(5);
-      setVistaMobile("catalogo");
+      const limpiarFormularioVenta = () => {
+        clear();
+        setRecibido("");
+        setClienteId("");
+        setReceptorTipo(99);
+        setReceptorDocNro("");
+        setReceptorCondIva(5);
+        setVistaMobile("catalogo");
+      };
+
+      const finalizarVentaOffline = async () => {
+        const offlineRecord: OfflineSaleRecord = {
+          idempotency_key: idempotencyKey,
+          tenant_id: effectiveTenantId,
+          usuario_id: effectiveUsuarioId,
+          created_at: createdAt,
+          items: itemsSnapshot,
+          metodo_pago: pago,
+          monto_recibido: recibidoVal,
+          vuelto: vueltoVal,
+          cliente_id: pago === "cuenta_corriente" ? clienteId : null,
+          total_estimado: totalVenta,
+          status: "pending",
+          attempts: 0,
+          last_error: null,
+          last_attempt_at: null,
+        };
+
+        await enqueueSale(offlineRecord);
+        const ticketLocal = construirTicketLocal(idempotencyKey);
+        setUltimoTicket(ticketLocal);
+        limpiarFormularioVenta();
+
+        if (abrirTicketX) {
+          toast.warning(
+            `Venta guardada localmente (${formatARS(totalVenta)}) · Pendiente de sincronización`,
+          );
+          setTicketModal(ticketLocal);
+        } else {
+          toast.warning(
+            `Sin conexión: venta ${formatARS(totalVenta)} registrada localmente pendiente de sincronizar`,
+            {
+              action: {
+                label: "Ver Ticket X",
+                onClick: () => setTicketModal(ticketLocal),
+              },
+            },
+          );
+        }
+      };
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        await finalizarVentaOffline();
+        return;
+      }
+
+      const res = await enviarVentaAlServidor(
+        {
+          idempotency_key: idempotencyKey,
+          items: payload,
+          metodo_pago: pago,
+          monto_recibido: recibidoVal,
+          cliente_id: pago === "cuenta_corriente" ? clienteId : null,
+          offline_created_at: null,
+          is_offline_sync: false,
+        },
+        { timeoutMs: 12000 },
+      );
+
+      if (res.status === "network_error") {
+        await finalizarVentaOffline();
+        return;
+      }
+
+      if (res.status === "rejected") {
+        return toast.error(res.error ?? "No se pudo registrar la venta");
+      }
+
+      const ventaId = res.ventaId;
+      const ticketLocal = construirTicketLocal(ventaId);
+      setUltimoTicket(ticketLocal);
+      limpiarFormularioVenta();
 
       if (debeEmitirAfip) {
         setEmitiendoAfip(true);
@@ -420,6 +627,9 @@ export function PosScreen({
     receptorTipo,
     receptorDocNro,
     receptorCondIva,
+    effectiveTenantId,
+    effectiveUsuarioId,
+    enqueueSale,
   ]);
 
   useEffect(() => {
@@ -434,13 +644,13 @@ export function PosScreen({
       // Si ya se está cobrando (o hay modal abierto), F9 no hace nada.
       if (e.key === "F9") {
         e.preventDefault();
-        if (cobrandoRef.current || !turnoAbierto || ticketModal) return;
+        if (cobrandoRef.current || !turnoAbiertoEfectivo || ticketModal) return;
         void cobrar();
       }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [cobrar, turnoAbierto, pagosDisponibles, ticketModal]);
+  }, [cobrar, turnoAbiertoEfectivo, pagosDisponibles, ticketModal]);
 
 
   const handleAbrirTurno = async () => {
@@ -463,7 +673,7 @@ export function PosScreen({
     }
   };
 
-  if (!turnoAbierto) {
+  if (!turnoAbiertoEfectivo) {
     return (
       <div className="grid h-full place-items-center py-6 px-3 sm:px-4">
         <div className="panel w-full max-w-md space-y-4 p-5 sm:p-6 text-center">
@@ -511,6 +721,52 @@ export function PosScreen({
 
   return (
     <div className="flex flex-col h-full min-h-0 gap-2.5 sm:gap-3">
+      {/* Banner no invasivo de modo offline / catálogo local / cola pendiente */}
+      {(!isOnline || usandoCacheLocal || pendingCount > 0) && (
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs",
+            !isOnline
+              ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+              : "border-sky-500/35 bg-sky-500/10 text-sky-200",
+          )}
+        >
+          <span className="flex items-center gap-2 font-medium">
+            {!isOnline ? (
+              <WifiOff className="size-4 shrink-0 text-amber-400" />
+            ) : (
+              <CloudUpload className="size-4 shrink-0 text-sky-300" />
+            )}
+            <span>
+              {!isOnline
+                ? "Modo sin conexión activo: seguís vendiendo con el catálogo guardado localmente."
+                : usandoCacheLocal
+                  ? "Mostrando copia local del catálogo mientras se restablece el servidor."
+                  : null}
+              {pendingCount > 0 && (
+                <b className={cn(!isOnline || usandoCacheLocal ? "ml-1.5" : "")}>
+                  {pendingCount === 1
+                    ? "1 venta pendiente de sincronizar."
+                    : `${pendingCount} ventas pendientes de sincronizar.`}
+                </b>
+              )}
+            </span>
+          </span>
+
+          {pendingCount > 0 && (
+            <button
+              type="button"
+              disabled={!isOnline || isSyncing}
+              onClick={() => void syncNow({ silent: false, retryErrors: true })}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-white/15 bg-black/30 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RefreshCw className={cn("size-3.5", isSyncing && "animate-spin")} />
+              {isSyncing ? "Sincronizando..." : "Sincronizar ahora"}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Selector móvil de vista Catálogo / Ticket */}
       <div className="flex shrink-0 md:hidden rounded-xl border border-white/10 bg-white/5 p-1 gap-1">
         <button
@@ -521,7 +777,7 @@ export function PosScreen({
             vistaMobile === "catalogo" ? "bg-emerald-500 text-slate-950" : "text-slate-400 hover:text-white"
           )}
         >
-          <Grid className="size-4" /> Productos ({productos.length})
+          <Grid className="size-4" /> Productos ({productosActivos.length})
         </button>
         <button
           type="button"
@@ -591,7 +847,7 @@ export function PosScreen({
           </div>
 
           {/* Filtro rápido local por categoría */}
-          {categorias.length > 0 && (
+          {categoriasActivas.length > 0 && (
             <div className="scroll-thin flex shrink-0 items-center gap-1.5 overflow-x-auto pb-0.5">
               <button
                 type="button"
@@ -605,7 +861,7 @@ export function PosScreen({
               >
                 Todas
               </button>
-              {categorias.map((c) => (
+              {categoriasActivas.map((c) => (
                 <button
                   key={c.id}
                   type="button"
@@ -712,7 +968,7 @@ export function PosScreen({
               ))}
               {!lista.length && (
                 <p className="col-span-full py-12 text-center text-sm text-slate-500">
-                  {productos.length ? "Sin resultados para tu búsqueda." : "Todavía no hay productos. Cargalos desde Inventario."}
+                  {productosActivos.length ? "Sin resultados para tu búsqueda." : "Todavía no hay productos. Cargalos desde Inventario."}
                 </p>
               )}
             </div>
@@ -874,7 +1130,7 @@ export function PosScreen({
                 className="min-h-[44px] w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-base sm:text-xs outline-none focus:border-emerald-400 text-white"
               >
                 <option value="">Elegí el cliente fiado...</option>
-                {clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                {clientesActivos.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
               </select>
             ) : (
               <div className="flex items-center justify-between gap-3">
@@ -1075,13 +1331,13 @@ export function PosScreen({
       )}
 
       {puedeEditar && editandoId && (() => {
-        const producto = productos.find((p) => p.id === editandoId) ?? null;
+        const producto = productosActivos.find((p) => p.id === editandoId) ?? null;
         if (!producto) return null;
         return (
           <ProductoFormModal
             producto={producto}
-            categorias={categorias}
-            turnoAbierto={turnoAbierto}
+            categorias={categoriasActivas}
+            turnoAbierto={turnoAbiertoEfectivo}
             onClose={() => setEditandoId(null)}
             onSaved={() => router.refresh()}
           />

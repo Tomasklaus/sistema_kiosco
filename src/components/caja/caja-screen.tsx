@@ -3,10 +3,14 @@
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, CalendarCheck2, CheckCircle2, ClipboardList, FileText, Loader2, Lock, MinusCircle, PlusCircle, ReceiptText, Smartphone } from "lucide-react";
+import {
+  AlertTriangle, ArrowDownCircle, ArrowUpCircle, Banknote, Boxes, CalendarCheck2, CheckCircle2,
+  ClipboardList, FileText, Loader2, Lock, MinusCircle, PlusCircle, ReceiptText, RefreshCw, Smartphone,
+} from "lucide-react";
 import { toast } from "sonner";
 import { abrirTurno, cerrarTurno, registrarEgreso, registrarEgresoConStock } from "@/actions/caja";
 import { BitacoraModal } from "@/components/caja/bitacora-modal";
+import { useOfflineSync } from "@/components/offline/offline-sync-provider";
 import { ExportToolbar } from "@/components/reportes/export-toolbar";
 import { METODOS_EGRESO, MOTIVOS_STOCK, aporteDigital, aporteEfectivo, clasesMetodoEgreso, etiquetaMetodoEgreso, normalizarMetodoEgreso, type MetodoEgreso } from "@/lib/bitacora";
 import { infoCierreMensual } from "@/lib/fechas";
@@ -51,6 +55,16 @@ export function CajaScreen({
     diferencia: number;
   } | null>(null);
   const guardandoGastoRef = useRef(false);
+  const [confirmarCierreConPendientes, setConfirmarCierreConPendientes] = useState(false);
+
+  const {
+    isOnline,
+    isSyncing,
+    pendingCount,
+    pendingTotalMonto,
+    pendingTotalEfectivo,
+    syncNow,
+  } = useOfflineSync();
 
   const verBitacora = puedeVerBitacora(rol);
   const cierreMes = useMemo(() => infoCierreMensual(), []);
@@ -290,6 +304,12 @@ export function CajaScreen({
 
   const cerrar = async () => {
     if (cerrandoTurno || cerrandoTurnoRef.current) return;
+    if (pendingCount > 0 && !confirmarCierreConPendientes) {
+      toast.warning(
+        `Tenés ${pendingCount} venta(s) pendiente(s) de sincronizar. Sincronizalas antes de cerrar o confirmá la casilla de advertencia.`,
+      );
+      return;
+    }
     cerrandoTurnoRef.current = true;
     setCerrandoTurno(true);
     try {
@@ -303,6 +323,7 @@ export function CajaScreen({
       toast.success(`Turno cerrado. Diferencia: ${formatARS(r.data?.diferencia ?? 0)}`);
       setPanel("none");
       setConteo({});
+      setConfirmarCierreConPendientes(false);
       router.refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "No se pudo cerrar el turno");
@@ -341,6 +362,32 @@ export function CajaScreen({
 
   return (
     <div className="flex flex-col gap-3 sm:gap-4 lg:h-full">
+      {pendingCount > 0 && (
+        <div className="panel flex shrink-0 flex-wrap items-center justify-between gap-3 border-amber-500/45 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+            <div>
+              <p className="font-bold text-amber-200">
+                Hay {pendingCount} {pendingCount === 1 ? "venta pendiente" : "ventas pendientes"} de sincronizar ({formatARS(pendingTotalMonto)})
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-200/80">
+                Esas ventas todavía no impactaron en el efectivo esperado ni en el saldo digital del turno
+                {pendingTotalEfectivo > 0 ? ` (${formatARS(pendingTotalEfectivo)} en efectivo)` : ""}.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={!isOnline || isSyncing}
+            onClick={() => void syncNow({ silent: false, retryErrors: true })}
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 transition hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw className={cn("size-3.5", isSyncing && "animate-spin")} />
+            {isSyncing ? "Sincronizando..." : isOnline ? "Sincronizar ahora" : "Sin conexión"}
+          </button>
+        </div>
+      )}
+
       <div className="grid shrink-0 grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         {kpis.map((x) => (
           <div key={x.t} className={cn("rounded-2xl border bg-gradient-to-br p-3.5 sm:p-5", x.c)}>
@@ -386,7 +433,10 @@ export function CajaScreen({
             className="flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs sm:text-sm font-medium hover:bg-white/10 transition">
             <MinusCircle className="size-4" /> Registrar Gasto
           </button>
-          <button onClick={() => setPanel(panel === "arqueo" ? "none" : "arqueo")}
+          <button onClick={() => {
+            setConfirmarCierreConPendientes(false);
+            setPanel(panel === "arqueo" ? "none" : "arqueo");
+          }}
             className="flex min-h-[44px] w-full sm:w-auto sm:flex-initial items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 hover:brightness-110 transition">
             <Lock className="size-4" /> Arqueo / Cierre
           </button>
@@ -519,15 +569,51 @@ export function CajaScreen({
               ))}
             </div>
           </div>
+          {pendingCount > 0 && (
+            <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 text-xs text-amber-100 space-y-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+                  <div>
+                    <p className="font-bold text-amber-200">
+                      Advertencia: {pendingCount} {pendingCount === 1 ? "venta sin sincronizar" : "ventas sin sincronizar"} ({formatARS(pendingTotalMonto)})
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-amber-200/80">
+                      Si cerrás la caja ahora, estas ventas no quedarán incluidas en este turno y se sincronizarán en el próximo turno abierto.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!isOnline || isSyncing}
+                  onClick={() => void syncNow({ silent: false, retryErrors: true })}
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <RefreshCw className={cn("size-3.5", isSyncing && "animate-spin")} />
+                  {isSyncing ? "Sincronizando..." : "Sincronizar ahora"}
+                </button>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 border-t border-amber-400/20 pt-2 text-[11px] font-semibold text-amber-100">
+                <input
+                  type="checkbox"
+                  checked={confirmarCierreConPendientes}
+                  onChange={(e) => setConfirmarCierreConPendientes(e.target.checked)}
+                  className="size-4 accent-amber-500"
+                />
+                Entiendo que hay ventas sin sincronizar y quiero cerrar la caja igual
+              </label>
+            </div>
+          )}
+
           <div className="sticky bottom-0 z-10 -mx-4 sm:-mx-5 -mb-4 sm:-mb-5 flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-white/10 bg-[#11182c]/95 px-4 sm:px-5 py-3 backdrop-blur">
             <p className="text-xs sm:text-sm">Efectivo contado: <b>{formatARS(contado)}</b> · Diferencia física:{" "}
               <b className={diff === 0 ? "text-emerald-400" : diff > 0 ? "text-sky-300" : "text-red-400"}>{formatARS(diff)}</b></p>
             <button
               type="button"
               onClick={() => void cerrar()}
-              disabled={cerrandoTurno}
+              disabled={cerrandoTurno || (pendingCount > 0 && !confirmarCierreConPendientes)}
               aria-busy={cerrandoTurno}
-              className="flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:brightness-110 disabled:opacity-50"
+              className="flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {cerrandoTurno && <Loader2 className="size-4 animate-spin" />}
               {cerrandoTurno ? "Cerrando turno..." : "Confirmar cierre"}

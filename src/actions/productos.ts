@@ -64,6 +64,25 @@ export async function listarProductos(): Promise<ProductoUI[]> {
   return (data ?? []).map(toUI);
 }
 
+/**
+ * Variante tolerante a fallos de red/base para el POS: distingue un catálogo
+ * vacío legítimo de una falla de consulta para decidir si usar caché local.
+ */
+export async function listarProductosPos(): Promise<{ ok: boolean; data: ProductoUI[] }> {
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("productos")
+      .select("*, categorias(nombre)")
+      .eq("activo", true)
+      .order("nombre");
+    if (error) return { ok: false, data: [] };
+    return { ok: true, data: (data ?? []).map(toUI) };
+  } catch {
+    return { ok: false, data: [] };
+  }
+}
+
 export async function listarCategorias(): Promise<{ id: string; nombre: string }[]> {
   const supabase = await createClient();
   const { data } = await supabase.from("categorias").select("id, nombre").order("nombre");
