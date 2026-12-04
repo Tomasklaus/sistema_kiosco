@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -11,14 +11,16 @@ import {
   ChevronRight,
   Clock,
   FileText,
+  Globe,
   Loader2,
   Printer,
   RefreshCw,
   Search,
   Sparkles,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { obtenerComprobanteVenta } from "@/actions/afip";
+import { buscarVentasGlobal, obtenerComprobanteVenta } from "@/actions/afip";
 import { TicketFiscalModal } from "@/components/facturacion/ticket-fiscal-modal";
 import { CierreMensualBanner } from "@/components/reportes/cierre-mensual-banner";
 import { ExportToolbar } from "@/components/reportes/export-toolbar";
@@ -74,6 +76,13 @@ export function HistorialVentasPanel({
   const [pending, start] = useTransition();
   const [filtroPago, setFiltroPago] = useState<FiltroPago>("todos");
   const [q, setQ] = useState("");
+  const [forzarGlobal, setForzarGlobal] = useState(false);
+  const [globalState, setGlobalState] = useState<{
+    clave: string;
+    cargando: boolean;
+    ventas: VentaHistorialRow[];
+    error?: string;
+  } | null>(null);
   const [pagina, setPagina] = useState(1);
   const [procesandoId, setProcesandoId] = useState<string | null>(null);
   const [abriendoTicketId, setAbriendoTicketId] = useState<string | null>(null);
@@ -84,7 +93,7 @@ export function HistorialVentasPanel({
     start(() => router.push(url));
   };
 
-  const filtradas = useMemo(() => {
+  const filtradasLocales = useMemo(() => {
     const term = q.trim().toLowerCase();
     const termRef = term.replace(/^#/, "").replace(/-/g, "");
     return ventas.filter((v) => {
@@ -106,6 +115,45 @@ export function HistorialVentasPanel({
       );
     });
   }, [ventas, filtroPago, q]);
+
+  const termLimpio = q.trim();
+  const claveBusqueda = `${termLimpio}::${filtroPago}`;
+  const debeBuscarGlobal =
+    termLimpio.length >= 2 &&
+    (forzarGlobal || (filtradasLocales.length === 0 && periodo.rango !== "todo"));
+
+  useEffect(() => {
+    if (!debeBuscarGlobal) return;
+    let cancelado = false;
+    const timer = setTimeout(() => {
+      if (cancelado) return;
+      setGlobalState({ clave: claveBusqueda, cargando: true, ventas: [] });
+      void buscarVentasGlobal(termLimpio, filtroPago).then((res) => {
+        if (cancelado) return;
+        setGlobalState({
+          clave: claveBusqueda,
+          cargando: false,
+          ventas: res.ventas,
+          error: res.error,
+        });
+      });
+    }, 250);
+
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [debeBuscarGlobal, claveBusqueda, termLimpio, filtroPago]);
+
+  const buscandoGlobal =
+    debeBuscarGlobal &&
+    (globalState?.clave !== claveBusqueda || globalState.cargando);
+  const usandoGlobal =
+    debeBuscarGlobal &&
+    globalState?.clave === claveBusqueda &&
+    !globalState.cargando;
+
+  const filtradas = usandoGlobal ? (globalState?.ventas ?? []) : filtradasLocales;
 
   const totalPaginas = Math.max(1, Math.ceil(filtradas.length / PAGE_SIZE_CLIENT));
   const paginaSegura = Math.min(pagina, totalPaginas);
@@ -328,23 +376,97 @@ export function HistorialVentasPanel({
           ))}
         </div>
 
-        <div className="relative ml-auto w-full sm:w-72">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-500" />
-          <input
-            value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
+        <div className="ml-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setForzarGlobal((v) => !v);
               setPagina(1);
             }}
-            placeholder="Buscar producto, operador, cliente o ref..."
-            className="w-full rounded-xl border border-white/10 bg-black/40 py-1.5 pl-8 pr-3 text-xs text-white outline-none focus:border-emerald-400"
-          />
+            title="Buscar en todo el historial sin importar la fecha seleccionada"
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition",
+              forzarGlobal || usandoGlobal
+                ? "border-sky-400/40 bg-sky-400/15 text-sky-200"
+                : "border-white/10 bg-white/5 text-slate-400 hover:text-white",
+            )}
+          >
+            <Globe className="size-3.5" />
+            Todo el historial
+          </button>
+
+          <div className="relative flex-1 sm:w-72 sm:flex-initial">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setPagina(1);
+              }}
+              placeholder="Buscar #ref, producto, cliente, CAE..."
+              className="w-full rounded-xl border border-white/10 bg-black/40 py-1.5 pl-8 pr-7 text-xs text-white outline-none focus:border-emerald-400"
+            />
+            {q && (
+              <button
+                type="button"
+                aria-label="Limpiar búsqueda"
+                onClick={() => {
+                  setQ("");
+                  setPagina(1);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
+      {/* Banner de búsqueda global */}
+      {(buscandoGlobal || usandoGlobal) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/30 bg-sky-400/10 px-3.5 py-2 text-xs text-sky-200">
+          <span className="flex items-center gap-2">
+            {buscandoGlobal ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin text-sky-300" />
+                Buscando <b>{termLimpio}</b> en todo el historial...
+              </>
+            ) : globalState?.error ? (
+              <>
+                <AlertTriangle className="size-3.5 text-red-400" />
+                Error en búsqueda global: {globalState.error}
+              </>
+            ) : (
+              <>
+                <Globe className="size-3.5 text-sky-300" />
+                Búsqueda global: <b>{filtradas.length}</b> coincidencia(s) encontrada(s) en todo el
+                historial (sin límite de fecha).
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setQ("");
+              setForzarGlobal(false);
+              setPagina(1);
+            }}
+            className="rounded-lg border border-sky-300/30 bg-sky-400/10 px-2.5 py-1 text-[11px] font-semibold text-sky-100 hover:bg-sky-400/20"
+          >
+            Volver al período
+          </button>
+        </div>
+      )}
+
       {/* Listado */}
       <div className="panel overflow-hidden">
-        {!filtradas.length ? (
+        {buscandoGlobal ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-400">
+            <Loader2 className="size-4 animate-spin text-sky-400" />
+            Buscando en todo el historial...
+          </div>
+        ) : !filtradas.length ? (
           <div className="space-y-3 px-4 py-12 text-center text-sm text-slate-400">
             <p>No se encontraron ventas para el período o filtros seleccionados.</p>
             {!error && ventas.length === 0 && ultimaVentaAt && (
