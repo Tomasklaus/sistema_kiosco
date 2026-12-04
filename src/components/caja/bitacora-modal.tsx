@@ -363,7 +363,7 @@ export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | nu
             const egresosDia = lista.filter(esEgreso).reduce((a, m) => a + Number(m.monto), 0);
             return (
               <section key={dia} className="mb-4">
-                <header className="sticky top-0 z-10 mb-1.5 flex flex-wrap items-center gap-3 rounded-lg bg-[#0e1426]/95 px-2 py-1.5 text-xs backdrop-blur">
+                <header className="sticky top-0 z-10 mb-1.5 flex flex-wrap items-center gap-3 rounded-lg border border-white/5 bg-[#161f38] px-2.5 py-2 text-xs shadow-md shadow-black/30">
                   <span className="font-bold text-white">{etiquetaDia(lista[0].created_at)}</span>
                   <span className="hidden text-slate-500 sm:inline">{dia}</span>
                   <span className="text-emerald-300">+{formatARS(ingresosDia)}</span>
@@ -459,13 +459,13 @@ function FilaMovimiento({
             : esStock(m) ? <Boxes className="size-4 text-sky-300" />
               : <ArrowDownCircle className="size-4 text-red-400" />}
         </span>
-        <span suppressHydrationWarning className="w-11 shrink-0 font-mono text-[11px] text-slate-500">
+        <span suppressHydrationWarning className="hidden shrink-0 whitespace-nowrap font-mono text-[11px] text-slate-500 sm:block">
           {soloHoraAR(m.created_at)}
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm">{m.descripcion ?? ETIQUETA_MOV[m.tipo]}</span>
-            <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] uppercase text-slate-400">
+            <span className="whitespace-nowrap rounded bg-white/5 px-1.5 py-0.5 text-[10px] uppercase text-slate-400">
               {ETIQUETA_MOV[m.tipo]}
             </span>
             {m.stock_involucrado && (egreso || esStock(m)) && (
@@ -513,6 +513,7 @@ function FilaMovimiento({
             )}
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+            <span suppressHydrationWarning className="whitespace-nowrap font-mono sm:hidden">{soloHoraAR(m.created_at)}</span>
             <span className="inline-flex items-center gap-1"><UserRound className="size-3" />{m.usuario}</span>
             {turno && (
               <span className="inline-flex items-center gap-1">
@@ -532,7 +533,7 @@ function FilaMovimiento({
         {esStock(m) ? (
           <span className="shrink-0 text-[11px] text-slate-500">sin dinero</span>
         ) : (
-          <span className={cn("shrink-0 font-semibold", ingreso ? "text-emerald-400" : "text-red-400")}>
+          <span className={cn("shrink-0 whitespace-nowrap font-semibold", ingreso ? "text-emerald-400" : "text-red-400")}>
             {ingreso ? "+" : "−"}{formatARS(Number(m.monto))}
           </span>
         )}

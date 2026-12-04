@@ -258,14 +258,14 @@ export function CajaScreen({
   ];
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+    <div className="flex flex-col gap-3 sm:gap-4 lg:h-full">
+      <div className="grid shrink-0 grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         {kpis.map((x) => (
           <div key={x.t} className={cn("rounded-2xl border bg-gradient-to-br p-3.5 sm:p-5", x.c)}>
             <p className="text-[10px] sm:text-xs uppercase tracking-wider opacity-70 font-semibold">{x.t}</p>
-            <p className="mt-1 sm:mt-2 text-xl sm:text-2xl font-bold truncate">{formatARS(x.v)}</p>
+            <p className="mt-1 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums leading-tight">{formatARS(x.v)}</p>
             {x.sub && (
-              <p className="mt-0.5 truncate text-[10px] opacity-80" title={x.sub}>{x.sub}</p>
+              <p className="mt-1 text-[10px] leading-snug opacity-80 break-words">{x.sub}</p>
             )}
           </div>
         ))}
@@ -454,7 +454,7 @@ export function CajaScreen({
         </div>
       )}
 
-      <div className="panel scroll-thin min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-5">
+      <div className="panel scroll-thin shrink-0 p-3.5 sm:p-5 lg:min-h-0 lg:flex-1 lg:shrink lg:overflow-y-auto">
         <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-slate-400">Bitácora de movimientos</h2>
         <ol className="relative space-y-1.5 border-l border-white/10 pl-5 sm:pl-6">
           {[...movs].reverse().map((m) => (
