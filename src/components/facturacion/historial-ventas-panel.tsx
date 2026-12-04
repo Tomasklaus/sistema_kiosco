@@ -86,6 +86,7 @@ export function HistorialVentasPanel({
 
   const filtradas = useMemo(() => {
     const term = q.trim().toLowerCase();
+    const termRef = term.replace(/^#/, "").replace(/-/g, "");
     return ventas.filter((v) => {
       if (filtroPago !== "todos" && v.metodo_pago !== filtroPago) return false;
       if (!term) return true;
@@ -94,14 +95,14 @@ export function HistorialVentasPanel({
         v.punto_venta && v.numero_comprobante
           ? formatearComprobante(v.punto_venta, v.numero_comprobante)
           : "";
-      const refCorto = v.id.replace(/-/g, "").slice(0, 8).toLowerCase();
+      const idSinGuiones = v.id.replace(/-/g, "").toLowerCase();
       return (
         v.items_resumen.toLowerCase().includes(term) ||
         v.usuario.toLowerCase().includes(term) ||
         (v.cliente ?? "").toLowerCase().includes(term) ||
         (v.cae ?? "").toLowerCase().includes(term) ||
         comp.includes(term) ||
-        refCorto.includes(term)
+        (termRef.length > 0 && idSinGuiones.includes(termRef))
       );
     });
   }, [ventas, filtroPago, q]);
@@ -400,6 +401,9 @@ export function HistorialVentasPanel({
                           className="font-mono text-xs text-slate-400"
                         >
                           {formatFechaHoraAR(v.created_at)}
+                        </span>
+                        <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300">
+                          #{v.id.replace(/-/g, "").slice(0, 8).toUpperCase()}
                         </span>
                         <span className="rounded bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
                           {METODO_LABEL[v.metodo_pago] ?? v.metodo_pago}
