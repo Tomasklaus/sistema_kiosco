@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { obtenerCaja } from "@/actions/caja";
 import { listarClientesBasico } from "@/actions/clientes";
+import { listarCombosPos } from "@/actions/combos";
 import { listarCategorias, listarProductosPos } from "@/actions/productos";
 import { obtenerSesion } from "@/actions/sesion";
 import { puedeVerCostos } from "@/lib/permisos";
@@ -17,8 +18,9 @@ export async function GET() {
       return NextResponse.json({ ok: false, error: "Usuario inactivo" }, { status: 403 });
     }
 
-    const [productosRes, categorias, clientes, caja] = await Promise.all([
+    const [productosRes, combosRes, categorias, clientes, caja] = await Promise.all([
       listarProductosPos(),
+      listarCombosPos(),
       listarCategorias(),
       listarClientesBasico(),
       obtenerCaja(),
@@ -36,10 +38,22 @@ export async function GET() {
       ? productosRes.data
       : productosRes.data.map((p) => ({ ...p, precio_costo: 0 }));
 
+    const combosFiltrados = puedeEditar
+      ? combosRes.data
+      : combosRes.data.map((c) => ({
+          ...c,
+          costo_referencia: 0,
+          items: c.items.map((it) => ({
+            ...it,
+            producto: it.producto ? { ...it.producto, precio_costo: 0 } : null,
+          })),
+        }));
+
     return NextResponse.json({
       ok: true,
       tenantId: sesion.tenantId,
       productos: productosFiltrados,
+      combos: combosFiltrados,
       categorias,
       clientes,
       turnoAbierto: !!caja,

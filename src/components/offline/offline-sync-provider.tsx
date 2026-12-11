@@ -156,10 +156,11 @@ export function OfflineSyncProvider({
           const res = await enviarVentaAlServidor(
             {
               idempotency_key: sale.idempotency_key,
-              items: sale.items.map((it) => ({
-                producto_id: it.producto_id,
-                cantidad: it.cantidad,
-              })),
+              items: sale.items.map((it) =>
+                it.es_combo || it.combo_id
+                  ? { combo_id: it.combo_id ?? it.producto_id, cantidad: it.cantidad }
+                  : { producto_id: it.producto_id, cantidad: it.cantidad },
+              ),
               metodo_pago: sale.metodo_pago,
               monto_recibido: sale.monto_recibido,
               cliente_id: sale.cliente_id,
@@ -289,7 +290,16 @@ export function OfflineSyncProvider({
     const acc: Record<string, number> = {};
     for (const sale of pendingSales) {
       for (const it of sale.items) {
-        acc[it.producto_id] = Math.round(((acc[it.producto_id] ?? 0) + it.cantidad) * 1000) / 1000;
+        if ((it.es_combo || it.combo_id) && it.combo_items?.length) {
+          for (const comp of it.combo_items) {
+            const cantComp = Math.round(comp.cantidad * it.cantidad * 1000) / 1000;
+            acc[comp.producto_id] =
+              Math.round(((acc[comp.producto_id] ?? 0) + cantComp) * 1000) / 1000;
+          }
+        } else {
+          acc[it.producto_id] =
+            Math.round(((acc[it.producto_id] ?? 0) + it.cantidad) * 1000) / 1000;
+        }
       }
     }
     return acc;

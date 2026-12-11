@@ -5,7 +5,8 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const METODOS_VALIDOS = new Set<MetodoPago>(["efectivo", "mercadopago", "tarjeta", "cuenta_corriente"]);
 
 export interface VentaItemInput {
-  producto_id: string;
+  producto_id?: string | null;
+  combo_id?: string | null;
   cantidad: number;
 }
 
@@ -128,20 +129,40 @@ export async function registrarVentaConIdempotencia(
     };
   }
 
-  const limpios = input.items.map((i) => ({
-    producto_id: String(i.producto_id ?? "").trim(),
+  const limpios = input.items.map((i) => {
+    const comboId = i.combo_id ? String(i.combo_id).trim() : null;
+    const productoId = i.producto_id ? String(i.producto_id).trim() : null;
     // 3 decimales = gramos; corta la cola binaria (0.1 + 0.2 -> 0.3).
-    cantidad: Math.round(Number(i.cantidad) * 1000) / 1000,
-  }));
+    const cantidad = Math.round(Number(i.cantidad) * 1000) / 1000;
+    return comboId
+      ? { combo_id: comboId, cantidad }
+      : { producto_id: productoId ?? "", cantidad };
+  });
+
+  const tieneCombos = limpios.some((i) => "combo_id" in i && Boolean(i.combo_id));
 
   if (
-    limpios.some(
-      (i) => !UUID_REGEX.test(i.producto_id) || !Number.isFinite(i.cantidad) || i.cantidad <= 0,
-    )
+    limpios.some((i) => {
+      if ("combo_id" in i && i.combo_id) {
+        return (
+          !UUID_REGEX.test(i.combo_id) ||
+          !Number.isFinite(i.cantidad) ||
+          i.cantidad < 1 ||
+          !Number.isInteger(i.cantidad)
+        );
+      }
+      const pid = "producto_id" in i ? i.producto_id : undefined;
+      return (
+        !pid ||
+        !UUID_REGEX.test(pid) ||
+        !Number.isFinite(i.cantidad) ||
+        i.cantidad <= 0
+      );
+    })
   ) {
     return {
       ok: false,
-      error: "Hay productos con una cantidad inválida",
+      error: "Hay productos o combos con una cantidad inválida",
       status: 400,
       retryable: false,
       code: "VALIDATION_ERROR",
@@ -227,6 +248,17 @@ export async function registrarVentaConIdempotencia(
         data: data as string,
         status: 200,
         retryable: false,
+      };
+    }
+
+    if (error && tieneCombos && /hay items con una cantidad inv[aá]lida/i.test(error.message ?? "")) {
+      return {
+        ok: false,
+        error:
+          "Falta ejecutar la migración SQL 0018 (Combos) en Supabase para registrar ventas con combos.",
+        status: 409,
+        retryable: false,
+        code: "MIGRATION_REQUIRED",
       };
     }
 

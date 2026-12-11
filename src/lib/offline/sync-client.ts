@@ -1,10 +1,10 @@
 "use client";
 
-import type { MetodoPago, ProductoUI } from "@/types";
+import type { ComboConDetalle, MetodoPago, ProductoUI } from "@/types";
 
 export interface VentaEnvioPayload {
   idempotency_key: string;
-  items: { producto_id: string; cantidad: number }[];
+  items: { producto_id?: string | null; combo_id?: string | null; cantidad: number }[];
   metodo_pago: MetodoPago;
   monto_recibido: number | null;
   cliente_id: string | null;
@@ -20,6 +20,7 @@ export type EnvioVentaResultado =
 export interface CatalogoRemoto {
   tenantId: string;
   productos: ProductoUI[];
+  combos: ComboConDetalle[];
   categorias: { id: string; nombre: string }[];
   clientes: { id: string; nombre: string }[];
   turnoAbierto: boolean;
@@ -112,6 +113,7 @@ export async function refrescarCatalogoOnline(options?: {
     return {
       tenantId: json.tenantId,
       productos: json.productos,
+      combos: Array.isArray(json.combos) ? json.combos : [],
       categorias: Array.isArray(json.categorias) ? json.categorias : [],
       clientes: Array.isArray(json.clientes) ? json.clientes : [],
       turnoAbierto: Boolean(json.turnoAbierto),

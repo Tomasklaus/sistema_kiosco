@@ -103,13 +103,30 @@ export async function crearProducto(input: {
   const invalido = validarProducto(datos);
   if (invalido) return { ok: false, error: invalido };
 
+  const codigoLimpio = input.codigo_barras.trim() || null;
   const supabase = await createClient();
+  if (codigoLimpio) {
+    const { data: comboConCodigo } = await supabase
+      .from("combos")
+      .select("id, nombre")
+      .eq("codigo_barras", codigoLimpio)
+      .eq("activo", true)
+      .limit(1)
+      .maybeSingle();
+    if (comboConCodigo) {
+      return {
+        ok: false,
+        error: `Ese código de barras ya está asignado al combo "${(comboConCodigo as { nombre: string }).nombre}"`,
+      };
+    }
+  }
+
   const { error } = await supabase.from("productos").insert({
     ...input,
     ...datos,
     stock: redondearStock(input.stock),
     stock_minimo: redondearStock(input.stock_minimo),
-    codigo_barras: input.codigo_barras.trim() || null,
+    codigo_barras: codigoLimpio,
     emoji: normalizarEmoji(input.emoji),
     acceso_rapido: Boolean(input.acceso_rapido),
     // Por defecto "por unidad": es el comportamiento histórico del kiosco.
@@ -170,6 +187,22 @@ export async function actualizarProducto(
   if (!Object.keys(payload).length) return { ok: false, error: "No hay cambios para guardar" };
 
   const supabase = await createClient();
+
+  if (payload.codigo_barras) {
+    const { data: comboConCodigo } = await supabase
+      .from("combos")
+      .select("id, nombre")
+      .eq("codigo_barras", payload.codigo_barras)
+      .eq("activo", true)
+      .limit(1)
+      .maybeSingle();
+    if (comboConCodigo) {
+      return {
+        ok: false,
+        error: `Ese código de barras ya está asignado al combo "${(comboConCodigo as { nombre: string }).nombre}"`,
+      };
+    }
+  }
 
   // Cambio de stock como DIFERENCIA (migración 0015): se suma/resta sobre el
   // stock real con bloqueo de fila, en la misma transacción que el contexto de

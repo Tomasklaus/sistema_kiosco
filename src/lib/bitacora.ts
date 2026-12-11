@@ -53,6 +53,8 @@ export const MOTIVOS_STOCK = [
 export type MotivoStock = (typeof MOTIVOS_STOCK)[number]["id"];
 
 export function etiquetaMotivo(motivo: string): string {
+  if (motivo === "venta") return "Venta";
+  if (motivo === "anulacion") return "Anulación de venta";
   return MOTIVOS_STOCK.find((m) => m.id === motivo)?.label ?? motivo;
 }
 

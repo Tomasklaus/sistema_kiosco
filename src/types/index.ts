@@ -46,6 +46,56 @@ export interface Producto {
   activo: boolean;
   /** Emoji propio del producto. `null` = usar el de su categoría. */
   emoji: string | null;
+  /** Presente cuando el ítem del POS/carrito representa un combo (migración 0018). */
+  es_combo?: boolean;
+  descripcion?: string | null;
+  combo_items?: ComboComponenteUI[];
+}
+
+export interface ComboComponenteUI {
+  producto_id: string;
+  nombre: string;
+  cantidad: number;
+  unidad_venta: UnidadVenta;
+}
+
+export interface Combo {
+  id: string;
+  tenant_id: string;
+  nombre: string;
+  descripcion: string | null;
+  precio_venta: number;
+  codigo_barras: string | null;
+  emoji: string | null;
+  acceso_rapido: boolean;
+  activo: boolean;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface ComboItemDetalle {
+  id: string;
+  combo_id: string;
+  producto_id: string;
+  cantidad: number;
+  producto: {
+    id: string;
+    nombre: string;
+    precio_costo: number;
+    precio_venta: number;
+    stock: number;
+    unidad_venta: UnidadVenta;
+    emoji: string;
+    activo: boolean;
+  } | null;
+}
+
+export interface ComboConDetalle extends Combo {
+  emoji_resuelto: string;
+  items: ComboItemDetalle[];
+  costo_referencia: number;
+  precio_referencia: number;
+  stock_disponible: number;
 }
 
 export interface Cliente {
@@ -311,6 +361,12 @@ export interface VentaItemTicket {
   cantidad: number;
   precio_unitario: number;
   subtotal: number;
+  componentes?: {
+    nombre: string;
+    cantidad_por_combo: number;
+    cantidad_total: number;
+    unidad_venta?: UnidadVenta;
+  }[];
 }
 
 export interface TicketFiscalData {

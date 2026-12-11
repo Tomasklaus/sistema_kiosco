@@ -87,18 +87,26 @@ function construirHtmlImpresion(
   const impIva = round2(ticket.total - impNeto);
 
   const itemsHtml = ticket.items
-    .map(
-      (it) => `
+    .map((it) => {
+      const detalleCombo = it.componentes?.length
+        ? `<div style="font-size:9px;color:#555;margin-top:1px;">Incluye: ${escapeHtml(
+            it.componentes
+              .map((c) => `${formatCantidad(c.cantidad_por_combo)}${c.unidad_venta === "kg" ? " kg" : "×"} ${c.nombre}`)
+              .join(", "),
+          )}</div>`
+        : "";
+      return `
       <tr>
         <td style="padding:3px 0;vertical-align:top;">
           <div style="font-weight:600;">${escapeHtml(it.nombre_producto)}</div>
+          ${detalleCombo}
           <div style="font-size:10px;color:#444;">${escapeHtml(formatCantidad(it.cantidad))} × ${escapeHtml(formatARS(it.precio_unitario))}</div>
         </td>
         <td style="padding:3px 0;text-align:right;vertical-align:top;white-space:nowrap;font-weight:600;">
           ${escapeHtml(formatARS(it.subtotal))}
         </td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join("");
 
   const pageCss =
@@ -492,6 +500,17 @@ export function TicketFiscalModal({
                 <div key={`${it.nombre_producto}-${idx}`} className="flex justify-between gap-2">
                   <div className="min-w-0">
                     <p className="font-semibold break-words">{it.nombre_producto}</p>
+                    {it.componentes && it.componentes.length > 0 && (
+                      <p className="text-[9.5px] text-slate-500 break-words">
+                        Incluye:{" "}
+                        {it.componentes
+                          .map(
+                            (c) =>
+                              `${formatCantidad(c.cantidad_por_combo)}${c.unidad_venta === "kg" ? " kg" : "×"} ${c.nombre}`,
+                          )
+                          .join(", ")}
+                      </p>
+                    )}
                     <p className="text-[10px] text-slate-600">
                       {formatCantidad(it.cantidad)} × {formatARS(it.precio_unitario)}
                     </p>

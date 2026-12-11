@@ -1,10 +1,11 @@
 "use client";
 
-import type { MetodoPago, ProductoUI } from "@/types";
+import type { ComboConDetalle, MetodoPago, ProductoUI, UnidadVenta } from "@/types";
 
 export interface CachedCatalog {
   tenant_id: string;
   productos: ProductoUI[];
+  combos?: ComboConDetalle[];
   categorias: { id: string; nombre: string }[];
   clientes: { id: string; nombre: string }[];
   turno_abierto: boolean;
@@ -13,6 +14,9 @@ export interface CachedCatalog {
 
 export interface OfflineSaleItem {
   producto_id: string;
+  combo_id?: string | null;
+  es_combo?: boolean;
+  combo_items?: { producto_id: string; nombre: string; cantidad: number; unidad_venta?: UnidadVenta }[];
   cantidad: number;
   nombre_producto: string;
   precio_unitario: number;

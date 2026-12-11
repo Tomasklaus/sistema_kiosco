@@ -14,7 +14,7 @@ import type { ActionResult, MetodoPago } from "@/types";
  * (migraciones 0010 / 0017), que es la única fuente de verdad.
  */
 export async function registrarVenta(
-  items: { producto_id: string; cantidad: number }[],
+  items: { producto_id?: string | null; combo_id?: string | null; cantidad: number }[],
   metodo: MetodoPago,
   montoRecibido?: number,
   clienteId?: string,

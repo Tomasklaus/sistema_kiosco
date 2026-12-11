@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 interface VentaApiBody {
   idempotency_key?: string | null;
-  items?: { producto_id: string; cantidad: number }[];
+  items?: { producto_id?: string | null; combo_id?: string | null; cantidad: number }[];
   metodo_pago?: MetodoPago;
   monto_recibido?: number | null;
   cliente_id?: string | null;

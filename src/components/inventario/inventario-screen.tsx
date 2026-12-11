@@ -2,20 +2,21 @@
 
 import { useCallback, useDeferredValue, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, Database, Loader2, PackagePlus, Pencil, Plus, Printer, Scale, Search, Star, Tag, TrendingUp, X } from "lucide-react";
+import { Boxes, Camera, Database, Gift, Loader2, PackagePlus, Pencil, Plus, Printer, Scale, Search, Star, Tag, TrendingUp, X } from "lucide-react";
 import { toast } from "sonner";
 import { actualizarProducto, aplicarAumentoCategoria, cargarDatosDemo } from "@/actions/productos";
 import { crearCategoria } from "@/actions/categorias";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { CameraScanner } from "@/components/barcode/camera-scanner";
 import { CategoriasModal } from "@/components/inventario/categorias-modal";
+import { CombosPanel } from "@/components/inventario/combos-panel";
 import { EmojiPicker } from "@/components/inventario/emoji-picker";
 import { IngresoMercaderiaModal } from "@/components/inventario/ingreso-mercaderia-modal";
 import { ProductoFormModal } from "@/components/inventario/producto-form-modal";
 import { beepError, beepOk, buscarPorCodigo, imprimirEtiquetas, normalizarCodigo } from "@/lib/barcode";
 import { EMOJI_FALLBACK, EMOJI_POR_CATEGORIA, esPesable, normalizarNombreCategoria } from "@/lib/producto-ui";
 import { cn, formatARS, formatCantidad, nuevoIdOperacion, parseNumero } from "@/lib/utils";
-import type { CategoriaConUso, ProductoUI } from "@/types";
+import type { CategoriaConUso, ComboConDetalle, ProductoUI } from "@/types";
 
 type Cat = { id: string; nombre: string; emoji?: string };
 
@@ -210,14 +211,25 @@ function TipoBadge({ unidad }: { unidad: ProductoUI["unidad_venta"] }) {
   );
 }
 
-export function InventarioScreen({ productos, categorias, codigoInicial, ocultarCostos = false, turnoAbierto = false }: {
+export function InventarioScreen({
+  productos,
+  combos = [],
+  categorias,
+  codigoInicial,
+  tabInicial = "productos",
+  ocultarCostos = false,
+  turnoAbierto = false,
+}: {
   productos: ProductoUI[];
+  combos?: ComboConDetalle[];
   categorias: CategoriaConUso[];
   codigoInicial?: string;
+  tabInicial?: "productos" | "combos";
   ocultarCostos?: boolean;
   turnoAbierto?: boolean;
 }) {
   const router = useRouter();
+  const [tab, setTab] = useState<"productos" | "combos">(codigoInicial ? "productos" : tabInicial);
   const [pending, startT] = useTransition();
   const start = (fn: () => Promise<unknown>) => startT(async () => { await fn(); });
   const [q, setQ] = useState("");
@@ -380,12 +392,62 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
     }
   }, [formTarget, productos, asignarCodigo]);
 
-  useBarcodeScanner(onScanInventario, { enabled: !camaraTarget && !emojiTarget && !formTarget && !gestionCats && !ingresoMercaderia });
+  useBarcodeScanner(onScanInventario, { enabled: tab === "productos" && !camaraTarget && !emojiTarget && !formTarget && !gestionCats && !ingresoMercaderia });
 
   const input = "min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-base sm:text-sm outline-none focus:border-emerald-400";
 
   return (
     <div className="flex flex-col gap-3 md:h-full md:min-h-0">
+      {/* Pestañas Productos / Combos */}
+      <div className="flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-white/10 bg-white/[0.04] p-1">
+        <button
+          type="button"
+          onClick={() => setTab("productos")}
+          className={cn(
+            "flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition",
+            tab === "productos"
+              ? "bg-emerald-500 text-slate-950 shadow-sm"
+              : "text-slate-400 hover:text-white",
+          )}
+        >
+          <Boxes className="size-4" />
+          Productos
+          <span
+            className={cn(
+              "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+              tab === "productos" ? "bg-black/20 text-slate-950" : "bg-white/10 text-slate-300",
+            )}
+          >
+            {productos.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("combos")}
+          className={cn(
+            "flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition",
+            tab === "combos"
+              ? "bg-emerald-500 text-slate-950 shadow-sm"
+              : "text-slate-400 hover:text-white",
+          )}
+        >
+          <Gift className="size-4" />
+          Combos
+          <span
+            className={cn(
+              "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+              tab === "combos" ? "bg-black/20 text-slate-950" : "bg-white/10 text-slate-300",
+            )}
+          >
+            {combos.length}
+          </span>
+        </button>
+      </div>
+
+      {tab === "combos" ? (
+        <CombosPanel combos={combos} productos={productos} ocultarCostos={ocultarCostos} />
+      ) : (
+        <>
       <div className="panel flex flex-wrap items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3">
         <div className="flex min-h-[44px] min-w-0 w-full sm:min-w-60 sm:w-auto flex-1 items-center gap-2 rounded-lg bg-black/30 px-3 py-2">
           <Search className="size-4 shrink-0 text-slate-500" />
@@ -708,6 +770,8 @@ export function InventarioScreen({ productos, categorias, codigoInicial, ocultar
           onClose={() => setIngresoMercaderia(false)}
           onSaved={() => router.refresh()}
         />
+      )}
+        </>
       )}
     </div>
   );

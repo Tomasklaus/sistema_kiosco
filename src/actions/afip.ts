@@ -75,7 +75,7 @@ export async function obtenerComprobanteVenta(
 
   const supabase = await createClient();
 
-  const [ventaRes, itemsRes, afipConfig] = await Promise.all([
+  const [ventaRes, itemsResRaw, afipConfig] = await Promise.all([
     supabase
       .from("ventas")
       .select(
@@ -86,11 +86,20 @@ export async function obtenerComprobanteVenta(
       .maybeSingle(),
     supabase
       .from("venta_items")
-      .select("nombre_producto, cantidad, precio_unitario, subtotal")
+      .select("nombre_producto, cantidad, precio_unitario, subtotal, combo_componentes")
       .eq("venta_id", ventaId)
       .order("nombre_producto"),
     obtenerConfigAfipPublica(),
   ]);
+
+  let itemsRes = itemsResRaw;
+  if (itemsRes.error && esErrorMigracionPendiente(itemsRes.error)) {
+    itemsRes = (await supabase
+      .from("venta_items")
+      .select("nombre_producto, cantidad, precio_unitario, subtotal")
+      .eq("venta_id", ventaId)
+      .order("nombre_producto")) as typeof itemsResRaw;
+  }
 
   let v = ventaRes.data as Record<string, unknown> | null;
   if (ventaRes.error && esErrorMigracionPendiente(ventaRes.error)) {
@@ -105,12 +114,26 @@ export async function obtenerComprobanteVenta(
 
   if (!v) return null;
 
-  const items = ((itemsRes.data ?? []) as Array<Record<string, unknown>>).map((it) => ({
-    nombre_producto: String(it.nombre_producto ?? "Producto"),
-    cantidad: Number(it.cantidad ?? 1),
-    precio_unitario: Number(it.precio_unitario ?? 0),
-    subtotal: Number(it.subtotal ?? 0),
-  }));
+  const items = ((itemsRes.data ?? []) as Array<Record<string, unknown>>).map((it) => {
+    const rawComp = Array.isArray(it.combo_componentes)
+      ? (it.combo_componentes as Array<Record<string, unknown>>)
+      : null;
+    const componentes = rawComp?.length
+      ? rawComp.map((c) => ({
+          nombre: String(c.nombre ?? "Producto"),
+          cantidad_por_combo: Number(c.cantidad_por_combo ?? 1),
+          cantidad_total: Number(c.cantidad_total ?? 1),
+          unidad_venta: (c.unidad_venta === "kg" ? "kg" : "unit") as "unit" | "kg",
+        }))
+      : undefined;
+    return {
+      nombre_producto: String(it.nombre_producto ?? "Producto"),
+      cantidad: Number(it.cantidad ?? 1),
+      precio_unitario: Number(it.precio_unitario ?? 0),
+      subtotal: Number(it.subtotal ?? 0),
+      ...(componentes ? { componentes } : {}),
+    };
+  });
 
   return {
     venta_id: String(v.id),

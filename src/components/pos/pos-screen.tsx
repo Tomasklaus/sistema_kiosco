@@ -9,6 +9,7 @@ import {
   Camera,
   CloudUpload,
   CreditCard,
+  Gift,
   Handshake,
   Loader2,
   Lock,
@@ -35,9 +36,11 @@ import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { useOfflineSync } from "@/components/offline/offline-sync-provider";
 import { CameraScanner } from "@/components/barcode/camera-scanner";
 import { ProductoFormModal } from "@/components/inventario/producto-form-modal";
+import { ComboFormModal } from "@/components/inventario/combo-form-modal";
 import { PesoModal } from "@/components/pos/peso-modal";
 import { TicketFiscalModal } from "@/components/facturacion/ticket-fiscal-modal";
 import { beepError, beepOk, buscarPorCodigo, normalizarCodigo } from "@/lib/barcode";
+import { comboToProductoUI, resumenComponentesCombo } from "@/lib/combos";
 import { limpiarDigitos, validarCuit } from "@/lib/afip/fiscal";
 import {
   getCatalogCache,
@@ -56,6 +59,7 @@ import { cn, formatARS, formatCantidad, nuevoIdOperacion, parseNumeroPositivo } 
 import type { MetodosPagoNegocio } from "@/actions/configuracion";
 import type {
   AfipConfigPublic,
+  ComboConDetalle,
   CondicionIvaReceptorAfip,
   DocTipoAfip,
   MetodoPago,
@@ -82,6 +86,7 @@ const AFIP_ACTIVO = false;
 
 export function PosScreen({
   productos,
+  combos = [],
   categorias = [],
   turnoAbierto,
   clientes,
@@ -94,6 +99,7 @@ export function PosScreen({
   catalogoOnlineOk = true,
 }: {
   productos: ProductoUI[];
+  combos?: ComboConDetalle[];
   categorias?: { id: string; nombre: string }[];
   turnoAbierto: boolean;
   clientes: { id: string; nombre: string }[];
@@ -153,8 +159,8 @@ export function PosScreen({
   // Vista en móvil: "catalogo" (para agregar productos) o "ticket" (para cobrar)
   const [vistaMobile, setVistaMobile] = useState<"catalogo" | "ticket">("catalogo");
 
-  // Edición rápida del producto desde el POS (dueño/admin)
-  const [editandoId, setEditandoId] = useState<string | null>(null);
+  // Edición rápida del producto o combo desde el POS (dueño/admin)
+  const [editandoTarget, setEditandoTarget] = useState<{ id: string; esCombo: boolean } | null>(null);
 
   // Producto pesable que se está pesando (modal de kg/gramos)
   const [pesando, setPesando] = useState<{ producto: ProductoUI; kg: number | null } | null>(null);
@@ -180,6 +186,7 @@ export function PosScreen({
       void saveCatalogCache({
         tenant_id: effectiveTenantId,
         productos,
+        combos,
         categorias,
         clientes,
         turno_abierto: turnoAbierto,
@@ -200,7 +207,7 @@ export function PosScreen({
     return () => {
       active = false;
     };
-  }, [effectiveTenantId, catalogoOnlineOk, productos, categorias, clientes, turnoAbierto]);
+  }, [effectiveTenantId, catalogoOnlineOk, productos, combos, categorias, clientes, turnoAbierto]);
 
   // Al recuperar internet luego de iniciar con caché local, refrescar catálogo desde el servidor
   const prevOnlineRef = useRef(isOnline);
@@ -218,6 +225,7 @@ export function PosScreen({
       await saveCatalogCache({
         tenant_id: effectiveTenantId,
         productos: remoto.productos,
+        combos: remoto.combos,
         categorias: remoto.categorias,
         clientes: remoto.clientes,
         turno_abierto: remoto.turnoAbierto,
@@ -237,6 +245,12 @@ export function PosScreen({
       catalogoRemoto?.productos ??
       (catalogoOnlineOk ? productos : catalogoCache?.productos ?? productos),
     [catalogoRemoto, catalogoOnlineOk, productos, catalogoCache],
+  );
+  const baseCombos = useMemo(
+    () =>
+      catalogoRemoto?.combos ??
+      (catalogoOnlineOk ? combos : catalogoCache?.combos ?? combos),
+    [catalogoRemoto, catalogoOnlineOk, combos, catalogoCache],
   );
   const categoriasActivas = useMemo(
     () =>
@@ -269,30 +283,55 @@ export function PosScreen({
     });
   }, [baseProductos, pendingQtyByProduct]);
 
+  const mapaProductosActivos = useMemo(
+    () => new Map(productosActivos.map((p) => [p.id, p])),
+    [productosActivos],
+  );
+
+  // Stock disponible de cada combo calculado al vuelo sobre productosActivos
+  const combosUI = useMemo(
+    () =>
+      baseCombos
+        .filter((c) => c.activo)
+        .map((c) => comboToProductoUI(c, mapaProductosActivos)),
+    [baseCombos, mapaProductosActivos],
+  );
+
+  const catalogoPos = useMemo(
+    () => [...combosUI, ...productosActivos],
+    [combosUI, productosActivos],
+  );
+
   const totalVenta = total();
   const cantidadItems = items.reduce((a, b) => a + cantidadItem(b), 0);
   const recibidoNum = parseNumeroPositivo(recibido);
   const vuelto = pago === "efectivo" ? Math.max(0, recibidoNum - totalVenta) : 0;
   const falta = recibidoNum < totalVenta;
-  const favoritos = useMemo(() => productosActivos.filter((p) => p.acceso_rapido), [productosActivos]);
+  const favoritos = useMemo(() => catalogoPos.filter((p) => p.acceso_rapido), [catalogoPos]);
 
   const productosIndex = useMemo(
     () =>
-      productosActivos.map((p) => ({
-        prod: p,
-        search: `${p.nombre} ${p.codigo_barras ?? ""} ${p.categoria ?? ""}`.toLowerCase(),
-      })),
-    [productosActivos],
+      catalogoPos.map((p) => {
+        const compNames = p.combo_items?.map((c) => c.nombre).join(" ") ?? "";
+        return {
+          prod: p,
+          search: `${p.nombre} ${p.codigo_barras ?? ""} ${p.categoria ?? ""} ${p.descripcion ?? ""} ${compNames}`.toLowerCase(),
+        };
+      }),
+    [catalogoPos],
   );
 
   const lista = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
     return productosIndex
       .filter(({ prod, search }) => {
-        if (
+        if (categoriaFiltro === "__combos__") {
+          if (!prod.es_combo) return false;
+        } else if (
           categoriaFiltro !== "todas" &&
-          prod.categoria_id !== categoriaFiltro &&
-          (prod.categoria ?? "").toLowerCase() !== categoriaFiltro.toLowerCase()
+          (prod.es_combo ||
+            (prod.categoria_id !== categoriaFiltro &&
+              (prod.categoria ?? "").toLowerCase() !== categoriaFiltro.toLowerCase()))
         ) {
           return false;
         }
@@ -330,7 +369,7 @@ export function PosScreen({
     setQuery("");
     setLectura(true);
     setTimeout(() => setLectura(false), 400);
-    const prod = buscarPorCodigo(productosActivos, code);
+    const prod = buscarPorCodigo(catalogoPos, code);
     if (!prod) {
       beepError();
       setUltimo(null);
@@ -346,17 +385,34 @@ export function PosScreen({
     // Los pesables abren el modal de kg/gramos (el escaneo sólo identifica el producto).
     agregar(prod);
     setUltimo(prod.nombre);
-    if (prod.stock <= 0) toast.warning(`${prod.nombre} figura sin stock`);
-  }, [agregar, camara, productosActivos, router]);
+    if (prod.stock <= 0) {
+      toast.warning(
+        prod.es_combo
+          ? `${prod.nombre} figura sin stock disponible en sus componentes`
+          : `${prod.nombre} figura sin stock`,
+      );
+    }
+  }, [agregar, camara, catalogoPos, router]);
 
-  useBarcodeScanner(onScan, { enabled: turnoAbiertoEfectivo && !camara && !ticketModal });
+  useBarcodeScanner(onScan, { enabled: turnoAbiertoEfectivo && !camara && !ticketModal && !editandoTarget });
 
   const buscarEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter" || !query.trim()) return;
-    const porCodigo = buscarPorCodigo(productosActivos, query);
+    const porCodigo = buscarPorCodigo(catalogoPos, query);
     const unico = lista.length === 1 ? lista[0] : undefined;
     const prod = porCodigo ?? unico;
-    if (prod) { agregar(prod); setUltimo(prod.nombre); setQuery(""); }
+    if (prod) {
+      agregar(prod);
+      setUltimo(prod.nombre);
+      setQuery("");
+      if (prod.stock <= 0) {
+        toast.warning(
+          prod.es_combo
+            ? `${prod.nombre} figura sin stock disponible en sus componentes`
+            : `${prod.nombre} figura sin stock`,
+        );
+      }
+    }
   };
 
   const tipoComprobantePreview = useMemo(() => {
@@ -409,15 +465,30 @@ export function PosScreen({
       const idempotencyKey = nuevoIdOperacion();
       const createdAt = new Date().toISOString();
 
-      // Sólo la cantidad comprada de cada producto: nunca precios ni totales al servidor.
-      const payload = items.map((i) => ({
-        producto_id: i.producto.id,
-        cantidad: cantidadItem(i),
-      }));
+      // Sólo la cantidad comprada de cada producto o combo: nunca precios ni totales al servidor.
+      const payload = items.map((i) => {
+        const cant = cantidadItem(i);
+        return i.producto.es_combo
+          ? { combo_id: i.producto.id, cantidad: cant }
+          : { producto_id: i.producto.id, cantidad: cant };
+      });
       const itemsSnapshot = items.map((i) => {
         const cant = cantidadItem(i);
+        const esCombo = Boolean(i.producto.es_combo);
         return {
           producto_id: i.producto.id,
+          ...(esCombo
+            ? {
+                combo_id: i.producto.id,
+                es_combo: true,
+                combo_items: (i.producto.combo_items ?? []).map((ci) => ({
+                  producto_id: ci.producto_id,
+                  nombre: ci.nombre,
+                  cantidad: ci.cantidad,
+                  unidad_venta: ci.unidad_venta,
+                })),
+              }
+            : {}),
           nombre_producto: i.producto.nombre,
           cantidad: cant,
           precio_unitario: i.producto.precio_venta,
@@ -441,6 +512,16 @@ export function PosScreen({
           cantidad: it.cantidad,
           precio_unitario: it.precio_unitario,
           subtotal: it.subtotal,
+          ...(it.es_combo && it.combo_items?.length
+            ? {
+                componentes: it.combo_items.map((ci) => ({
+                  nombre: ci.nombre,
+                  cantidad_por_combo: ci.cantidad,
+                  cantidad_total: Math.round(ci.cantidad * it.cantidad * 1000) / 1000,
+                  unidad_venta: ci.unidad_venta,
+                })),
+              }
+            : {}),
         })),
         emisor: {
           nombre_negocio: nombreNegocio,
@@ -777,7 +858,7 @@ export function PosScreen({
             vistaMobile === "catalogo" ? "bg-emerald-500 text-slate-950" : "text-slate-400 hover:text-white"
           )}
         >
-          <Grid className="size-4" /> Productos ({productosActivos.length})
+          <Grid className="size-4" /> Catálogo ({catalogoPos.length})
         </button>
         <button
           type="button"
@@ -806,7 +887,7 @@ export function PosScreen({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={buscarEnter}
-              placeholder="Buscar producto o código..."
+              placeholder="Buscar producto, combo o código..."
               className="min-h-[44px] flex-1 min-w-0 bg-transparent text-base sm:text-sm outline-none placeholder:text-slate-500"
             />
             {query && (
@@ -846,8 +927,8 @@ export function PosScreen({
             </div>
           </div>
 
-          {/* Filtro rápido local por categoría */}
-          {categoriasActivas.length > 0 && (
+          {/* Filtro rápido local por categoría y combos */}
+          {(categoriasActivas.length > 0 || combosUI.length > 0) && (
             <div className="scroll-thin flex shrink-0 items-center gap-1.5 overflow-x-auto pb-0.5">
               <button
                 type="button"
@@ -861,6 +942,20 @@ export function PosScreen({
               >
                 Todas
               </button>
+              {combosUI.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCategoriaFiltro("__combos__")}
+                  className={cn(
+                    "inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
+                    categoriaFiltro === "__combos__"
+                      ? "border-violet-400 bg-violet-500/20 text-violet-200"
+                      : "border-white/10 bg-white/5 text-slate-300 hover:text-white",
+                  )}
+                >
+                  <Gift className="size-3.5 text-violet-300" /> Combos ({combosUI.length})
+                </button>
+              )}
               {categoriasActivas.map((c) => (
                 <button
                   key={c.id}
@@ -896,17 +991,24 @@ export function PosScreen({
                   >
                     {puedeEditar && (
                       <span role="button" tabIndex={0}
-                        onClick={(e) => { e.stopPropagation(); setEditandoId(p.id); }}
+                        onClick={(e) => { e.stopPropagation(); setEditandoTarget({ id: p.id, esCombo: Boolean(p.es_combo) }); }}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); setEditandoId(p.id); }
+                          if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); setEditandoTarget({ id: p.id, esCombo: Boolean(p.es_combo) }); }
                         }}
-                        title="Editar producto" aria-label={`Editar ${p.nombre}`}
+                        title={p.es_combo ? "Editar combo" : "Editar producto"} aria-label={`Editar ${p.nombre}`}
                         className="absolute right-1 top-1 rounded-md bg-black/50 p-1.5 text-white/75 opacity-80 md:opacity-0 transition hover:bg-emerald-500/30 hover:text-emerald-200 focus:opacity-100 group-hover:opacity-100"
                       >
                         <Pencil className="size-3" />
                       </span>
                     )}
-                    <span className="text-base sm:text-lg leading-none">{p.emoji}</span>
+                    <div className="flex items-center gap-1">
+                      <span className="text-base sm:text-lg leading-none">{p.emoji}</span>
+                      {p.es_combo && (
+                        <span className="rounded bg-violet-500/30 px-1 py-0.2 text-[9px] font-bold uppercase tracking-wide text-violet-200">
+                          Combo
+                        </span>
+                      )}
+                    </div>
                     <span className="truncate">{p.nombre}</span>
                     {esPesable(p) && (
                       <span className="absolute bottom-1 right-1.5 text-[9px] font-bold uppercase tracking-wide text-emerald-200/80">
@@ -922,32 +1024,50 @@ export function PosScreen({
           {/* Grilla de productos con scroll */}
           <div className="panel scroll-thin min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
-              {lista.map((prod) => (
+              {lista.map((prod) => {
+                const sinStockCombo = Boolean(prod.es_combo && prod.stock <= 0);
+                return (
                 <button
-                  key={prod.id}
+                  key={`${prod.es_combo ? "combo" : "prod"}-${prod.id}`}
                   type="button"
                   onClick={() => agregar(prod)}
-                  className="group relative flex flex-col justify-between rounded-xl border border-white/5 bg-white/[0.03] p-2.5 sm:p-3 text-left transition hover:-translate-y-0.5 hover:border-emerald-400/40 active:scale-[0.97]"
+                  className={cn(
+                    "group relative flex flex-col justify-between rounded-xl border p-2.5 sm:p-3 text-left transition hover:-translate-y-0.5 active:scale-[0.97]",
+                    prod.es_combo
+                      ? sinStockCombo
+                        ? "border-red-500/30 bg-red-500/[0.04] hover:border-red-400/50"
+                        : "border-violet-400/25 bg-violet-500/[0.06] hover:border-violet-400/60"
+                      : "border-white/5 bg-white/[0.03] hover:border-emerald-400/40",
+                  )}
                 >
                   <span className="flex items-start justify-between gap-1">
                     {puedeEditar && (
                       <span role="button" tabIndex={0}
-                        onClick={(e) => { e.stopPropagation(); setEditandoId(prod.id); }}
+                        onClick={(e) => { e.stopPropagation(); setEditandoTarget({ id: prod.id, esCombo: Boolean(prod.es_combo) }); }}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); setEditandoId(prod.id); }
+                          if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); setEditandoTarget({ id: prod.id, esCombo: Boolean(prod.es_combo) }); }
                         }}
-                        title="Editar producto"
+                        title={prod.es_combo ? "Editar combo" : "Editar producto"}
                         aria-label={`Editar ${prod.nombre}`}
                         className="rounded-md bg-black/50 p-1.5 text-slate-300 opacity-80 md:opacity-0 transition hover:bg-emerald-500/20 hover:text-emerald-300 focus:opacity-100 group-hover:opacity-100"
                       >
                         <Pencil className="size-3.5" />
                       </span>
                     )}
+                    {prod.es_combo && (
+                      <span className="rounded-md bg-violet-500/25 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-violet-200">
+                        COMBO
+                      </span>
+                    )}
                     <span className={cn(
                       "ml-auto rounded-md bg-black/60 px-1.5 py-0.5 text-[9px] font-mono",
                       prod.stock <= prod.stock_minimo ? "text-red-400" : "text-slate-400"
                     )}>
-                      Stock: {textoStock(prod.stock, prod.unidad_venta)}
+                      {prod.es_combo
+                        ? prod.stock <= 0
+                          ? "Sin stock"
+                          : `Disp: ${formatCantidad(prod.stock)}`
+                        : `Stock: ${textoStock(prod.stock, prod.unidad_venta)}`}
                     </span>
                   </span>
 
@@ -957,6 +1077,11 @@ export function PosScreen({
 
                   <div className="mt-1">
                     <p className="text-xs sm:text-sm font-medium truncate">{prod.nombre}</p>
+                    {prod.es_combo && prod.combo_items && prod.combo_items.length > 0 && (
+                      <p className="truncate text-[10px] text-slate-400">
+                        {resumenComponentesCombo(prod.combo_items)}
+                      </p>
+                    )}
                     <p className="font-bold text-emerald-400 text-xs sm:text-sm">
                       {formatARS(prod.precio_venta)}
                       {esPesable(prod) && (
@@ -965,10 +1090,11 @@ export function PosScreen({
                     </p>
                   </div>
                 </button>
-              ))}
+                );
+              })}
               {!lista.length && (
                 <p className="col-span-full py-12 text-center text-sm text-slate-500">
-                  {productosActivos.length ? "Sin resultados para tu búsqueda." : "Todavía no hay productos. Cargalos desde Inventario."}
+                  {catalogoPos.length ? "Sin resultados para tu búsqueda." : "Todavía no hay productos. Cargalos desde Inventario."}
                 </p>
               )}
             </div>
@@ -1077,7 +1203,19 @@ export function PosScreen({
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold leading-tight">{producto.nombre}</p>
+                      <div className="flex items-center gap-1">
+                        <p className="truncate text-xs font-semibold leading-tight">{producto.nombre}</p>
+                        {producto.es_combo && (
+                          <span className="shrink-0 rounded bg-violet-500/20 px-1 py-0.2 text-[8px] font-bold uppercase text-violet-700">
+                            Combo
+                          </span>
+                        )}
+                      </div>
+                      {producto.es_combo && producto.combo_items && producto.combo_items.length > 0 && (
+                        <p className="truncate text-[9.5px] text-slate-500">
+                          {resumenComponentesCombo(producto.combo_items)}
+                        </p>
+                      )}
                       <p className="text-[10px] text-slate-500 font-mono">{textoDetalleLinea(producto, cantidad)}</p>
                     </div>
                     <span className="text-xs font-bold whitespace-nowrap">{formatARS(subtotal)}</span>
@@ -1330,15 +1468,28 @@ export function PosScreen({
         />
       )}
 
-      {puedeEditar && editandoId && (() => {
-        const producto = productosActivos.find((p) => p.id === editandoId) ?? null;
+      {puedeEditar && editandoTarget && !editandoTarget.esCombo && (() => {
+        const producto = productosActivos.find((p) => p.id === editandoTarget.id) ?? null;
         if (!producto) return null;
         return (
           <ProductoFormModal
             producto={producto}
             categorias={categoriasActivas}
             turnoAbierto={turnoAbiertoEfectivo}
-            onClose={() => setEditandoId(null)}
+            onClose={() => setEditandoTarget(null)}
+            onSaved={() => router.refresh()}
+          />
+        );
+      })()}
+
+      {puedeEditar && editandoTarget && editandoTarget.esCombo && (() => {
+        const combo = baseCombos.find((c) => c.id === editandoTarget.id) ?? null;
+        if (!combo) return null;
+        return (
+          <ComboFormModal
+            combo={combo}
+            productos={productosActivos}
+            onClose={() => setEditandoTarget(null)}
             onSaved={() => router.refresh()}
           />
         );
