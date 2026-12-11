@@ -17,7 +17,8 @@ import {
   paginarConsulta,
   resumenPagosVacio,
 } from "@/lib/ventas-consulta";
-import type { MetodoPago, ReporteData } from "@/types";
+import { redondearCantidad3 } from "@/lib/utils";
+import type { MetodoPago, ReporteData, UnidadVenta } from "@/types";
 
 export type RangoId = RangoPeriodo;
 
@@ -35,6 +36,7 @@ interface VentaItemReporteRow {
   cantidad: number;
   subtotal: number;
   precio_costo: number;
+  productos?: { unidad_venta?: string | null } | null;
 }
 
 function reporteVacio(periodo: PeriodoResuelto, negocioNombre: string, error?: string): ReporteData {
@@ -93,7 +95,9 @@ export async function obtenerReporte(
     paginarConsulta<VentaItemReporteRow>(async (from, to) => {
       let query = supabase
         .from("venta_items")
-        .select("id, nombre_producto, cantidad, subtotal, precio_costo, ventas!inner(created_at, estado, tenant_id)")
+        .select(
+          "id, nombre_producto, cantidad, subtotal, precio_costo, productos(unidad_venta), ventas!inner(created_at, estado, tenant_id)",
+        )
         .eq("tenant_id", ctx.tenantId)
         .eq("ventas.tenant_id", ctx.tenantId)
         .eq("ventas.estado", "completada");
@@ -141,22 +145,38 @@ export async function obtenerReporte(
   }
 
   const unidades = new Map<string, number>();
+  const unidadPorProducto = new Map<string, UnidadVenta>();
   const ganancia = new Map<string, number>();
   let gananciaBruta = 0;
 
   for (const it of itemsPag.rows) {
-    const cant = Number(it.cantidad) || 0;
+    const cant = redondearCantidad3(Number(it.cantidad) || 0);
     const sub = Number(it.subtotal) || 0;
     const costo = Number(it.precio_costo) || 0;
     const g = sub - costo * cant;
 
-    unidades.set(it.nombre_producto, (unidades.get(it.nombre_producto) ?? 0) + cant);
+    const esKg = it.productos?.unidad_venta === "kg" || !Number.isInteger(cant);
+    if (esKg) {
+      unidadPorProducto.set(it.nombre_producto, "kg");
+    } else if (!unidadPorProducto.has(it.nombre_producto)) {
+      unidadPorProducto.set(it.nombre_producto, "unit");
+    }
+
+    unidades.set(
+      it.nombre_producto,
+      redondearCantidad3((unidades.get(it.nombre_producto) ?? 0) + cant),
+    );
     ganancia.set(it.nombre_producto, (ganancia.get(it.nombre_producto) ?? 0) + g);
     gananciaBruta += g;
   }
 
-  const top = (m: Map<string, number>) =>
+  const top = (m: Map<string, number>): [string, number][] =>
     [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+
+  const topUnidades: [string, number, UnidadVenta?][] = [...unidades.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([nombre, cant]) => [nombre, redondearCantidad3(cant), unidadPorProducto.get(nombre)]);
 
   const pagos: Record<MetodoPago, number> = {
     efectivo: resumenPagos.efectivo.total,
@@ -178,7 +198,7 @@ export async function obtenerReporte(
     total,
     horas,
     pagos,
-    topUnidades: top(unidades),
+    topUnidades,
     topRentabilidad: top(ganancia),
     periodo,
     negocioNombre: ctx.negocioNombre,

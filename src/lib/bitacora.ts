@@ -1,4 +1,5 @@
 import { TZ_NEGOCIO } from "@/lib/fechas";
+import { redondearCantidad3 } from "@/lib/utils";
 import type { ItemMovimiento, TipoMovCaja } from "@/types";
 
 /** Formatos de fecha/hora del negocio (Argentina, sin horario de verano). */
@@ -149,11 +150,15 @@ export const ESTADOS_PAGO_COMPRA = [
 
 /** Total de unidades que entraron (positivas) en una lista de ítems. */
 export const unidadesEntrada = (items: ItemMovimiento[] | null | undefined) =>
-  (items ?? []).reduce((a, i) => a + (Number(i.cantidad) > 0 ? Number(i.cantidad) : 0), 0);
+  redondearCantidad3(
+    (items ?? []).reduce((a, i) => a + (Number(i.cantidad) > 0 ? Number(i.cantidad) : 0), 0),
+  );
 
 /** Total de unidades que salieron (negativas) en una lista de ítems. */
 export const unidadesSalida = (items: ItemMovimiento[] | null | undefined) =>
-  (items ?? []).reduce((a, i) => a + (Number(i.cantidad) < 0 ? -Number(i.cantidad) : 0), 0);
+  redondearCantidad3(
+    (items ?? []).reduce((a, i) => a + (Number(i.cantidad) < 0 ? -Number(i.cantidad) : 0), 0),
+  );
 
 /** `producto:<uuid>` → uuid (o null). */
 export function productoDeReferencia(ref: string | null | undefined): string | null {

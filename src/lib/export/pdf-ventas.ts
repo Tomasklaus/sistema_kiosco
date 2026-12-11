@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import type { DatosExportacionVentas } from "@/lib/export/ventas-export-data";
-import { formatARS, formatCantidad } from "@/lib/utils";
+import { formatARS, formatCantidadResumen } from "@/lib/utils";
 
 const MAX_FILAS_DETALLE_PDF = 500;
 
@@ -250,7 +250,7 @@ export function generarPdfVentas(datos: DatosExportacionVentas): Buffer {
       body: datos.topProductos.map((p) => {
         const base = [
           limpiarPdf(p.nombre),
-          limpiarPdf(formatCantidad(p.unidades)),
+          limpiarPdf(formatCantidadResumen(p.unidades, p.unidad)),
           limpiarPdf(formatARS(p.total)),
         ];
         if (datos.incluirRentabilidad) {

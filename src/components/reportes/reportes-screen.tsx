@@ -7,8 +7,8 @@ import { CierreMensualBanner } from "@/components/reportes/cierre-mensual-banner
 import { ExportToolbar } from "@/components/reportes/export-toolbar";
 import { PeriodoSelector } from "@/components/reportes/periodo-selector";
 import { claveMesAR, formatFechaAR, type InfoCierreMensual } from "@/lib/fechas";
-import { cn, formatARS } from "@/lib/utils";
-import type { ReporteData } from "@/types";
+import { cn, formatARS, formatCantidadResumen } from "@/lib/utils";
+import type { ReporteData, UnidadVenta } from "@/types";
 
 function Ranking({
   titulo,
@@ -16,7 +16,7 @@ function Ranking({
   money,
 }: {
   titulo: string;
-  filas: [string, number][];
+  filas: [string, number, UnidadVenta?][];
   money?: boolean;
 }) {
   const max = Math.max(1, ...filas.map((f) => f[1]));
@@ -24,15 +24,15 @@ function Ranking({
     <div className="panel min-w-0 p-4">
       <h3 className="mb-3 text-sm font-semibold">{titulo}</h3>
       <ol className="space-y-2.5">
-        {filas.map(([n, v], i) => (
+        {filas.map(([n, v, unidad], i) => (
           <li key={n} className="text-xs">
             <div className="mb-1 flex justify-between gap-3">
               <span className="min-w-0 break-words">
                 <span className="mr-2 text-slate-500">{i + 1}</span>
                 {n}
               </span>
-              <b className="shrink-0 whitespace-nowrap">
-                {money ? formatARS(Math.round(v)) : v}
+              <b className="shrink-0 whitespace-nowrap tabular-nums">
+                {money ? formatARS(Math.round(v)) : formatCantidadResumen(v, unidad)}
               </b>
             </div>
             <div className="h-1.5 rounded-full bg-white/5">
@@ -393,7 +393,7 @@ export function ReportesScreen({
 
       {/* Rankings */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Ranking titulo="Top 10 más vendidos (unidades)" filas={data.topUnidades} />
+        <Ranking titulo="Top 10 más vendidos (unidades / kg)" filas={data.topUnidades} />
         <Ranking
           titulo="Top 10 mayor rentabilidad ($)"
           filas={data.topRentabilidad}

@@ -7,7 +7,7 @@ import {
   type PeriodoResuelto,
 } from "@/lib/fechas";
 import { createClient } from "@/lib/supabase/server";
-import { formatCantidad } from "@/lib/utils";
+import { formatCantidadResumen, redondearCantidad3 } from "@/lib/utils";
 import {
   acumularMetodoPago,
   construirEvolucion,
@@ -17,7 +17,7 @@ import {
   paginarConsulta,
   resumenPagosVacio,
 } from "@/lib/ventas-consulta";
-import type { AfipStatus, MetodoPago, PuntoEvolucion } from "@/types";
+import type { AfipStatus, MetodoPago, PuntoEvolucion, UnidadVenta } from "@/types";
 
 export interface FilaMetodoPagoExport {
   id: MetodoPago;
@@ -30,6 +30,7 @@ export interface FilaMetodoPagoExport {
 export interface FilaTopProductoExport {
   nombre: string;
   unidades: number;
+  unidad?: UnidadVenta;
   total: number;
   ganancia?: number;
 }
@@ -75,6 +76,7 @@ interface VentaItemRaw {
   precio_unitario?: number;
   precio_costo?: number;
   subtotal: number;
+  productos?: { unidad_venta?: string | null } | null;
 }
 
 export async function cargarDatosExportacion({
@@ -117,7 +119,7 @@ export async function cargarDatosExportacion({
 
   const [ventasPag, perfilesRes] = await Promise.all([
     consultarVentas(
-      "id, created_at, total, metodo_pago, estado, usuario_id, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, clientes(nombre), venta_items(nombre_producto, cantidad, precio_unitario, precio_costo, subtotal)",
+      "id, created_at, total, metodo_pago, estado, usuario_id, afip_status, tipo_comprobante, punto_venta, numero_comprobante, cae, clientes(nombre), venta_items(nombre_producto, cantidad, precio_unitario, precio_costo, subtotal, productos(unidad_venta))",
     ),
     supabase.from("profiles").select("id, nombre").eq("tenant_id", ctx.tenantId),
   ]);
@@ -128,7 +130,7 @@ export async function cargarDatosExportacion({
   if (ventasPag.error) {
     if (esErrorMigracionPendiente(ventasPag.error)) {
       const fallback = await consultarVentas(
-        "id, created_at, total, metodo_pago, estado, usuario_id, clientes(nombre), venta_items(nombre_producto, cantidad, precio_unitario, precio_costo, subtotal)",
+        "id, created_at, total, metodo_pago, estado, usuario_id, clientes(nombre), venta_items(nombre_producto, cantidad, precio_unitario, precio_costo, subtotal, productos(unidad_venta))",
       );
       if (fallback.error) {
         return {
@@ -189,7 +191,10 @@ export async function cargarDatosExportacion({
 
   const pagosMap = resumenPagosVacio();
   const ventasCompletadasParaEvolucion: { created_at: string; total: number }[] = [];
-  const productosAgg = new Map<string, { unidades: number; total: number; ganancia: number }>();
+  const productosAgg = new Map<
+    string,
+    { unidades: number; unidad: UnidadVenta; total: number; ganancia: number }
+  >();
 
   let totalCompletadas = 0;
   let cantidadCompletadas = 0;
@@ -217,18 +222,21 @@ export async function cargarDatosExportacion({
       ventasCompletadasParaEvolucion.push({ created_at: createdAt, total });
 
       for (const it of items) {
-        const cant = Number(it.cantidad) || 0;
+        const cant = redondearCantidad3(Number(it.cantidad) || 0);
         const sub = Number(it.subtotal) || 0;
         const costo = Number(it.precio_costo) || 0;
         const g = sub - costo * cant;
         gananciaBruta += g;
 
+        const esKg = it.productos?.unidad_venta === "kg" || !Number.isInteger(cant);
         const curr = productosAgg.get(it.nombre_producto) ?? {
           unidades: 0,
+          unidad: esKg ? "kg" : "unit",
           total: 0,
           ganancia: 0,
         };
-        curr.unidades += cant;
+        curr.unidades = redondearCantidad3(curr.unidades + cant);
+        if (esKg) curr.unidad = "kg";
         curr.total += sub;
         curr.ganancia += g;
         productosAgg.set(it.nombre_producto, curr);
@@ -252,7 +260,11 @@ export async function cargarDatosExportacion({
 
     const detalleItems = items.length
       ? items
-          .map((it) => `${it.nombre_producto} x${formatCantidad(Number(it.cantidad))}`)
+          .map((it) => {
+            const unidad: UnidadVenta | undefined =
+              it.productos?.unidad_venta === "kg" ? "kg" : undefined;
+            return `${it.nombre_producto} x${formatCantidadResumen(Number(it.cantidad), unidad)}`;
+          })
           .join(", ")
       : "Sin detalle";
 
@@ -287,7 +299,8 @@ export async function cargarDatosExportacion({
     .slice(0, 10)
     .map(([nombre, val]) => ({
       nombre,
-      unidades: val.unidades,
+      unidades: redondearCantidad3(val.unidades),
+      unidad: val.unidad,
       total: val.total,
       ...(incluirRentabilidad ? { ganancia: val.ganancia } : {}),
     }));

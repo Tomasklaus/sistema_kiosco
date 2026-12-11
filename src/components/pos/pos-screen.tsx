@@ -55,7 +55,7 @@ import {
 } from "@/lib/offline/sync-client";
 import { esPesable } from "@/lib/producto-ui";
 import { textoDetalleLinea, textoStock } from "@/lib/pesables";
-import { cn, formatARS, formatCantidad, nuevoIdOperacion, parseNumeroPositivo } from "@/lib/utils";
+import { cn, formatARS, formatCantidad, nuevoIdOperacion, parseNumeroPositivo, redondearCantidad3 } from "@/lib/utils";
 import type { MetodosPagoNegocio } from "@/actions/configuracion";
 import type {
   AfipConfigPublic,
@@ -303,7 +303,7 @@ export function PosScreen({
   );
 
   const totalVenta = total();
-  const cantidadItems = items.reduce((a, b) => a + cantidadItem(b), 0);
+  const cantidadItems = redondearCantidad3(items.reduce((a, b) => a + cantidadItem(b), 0));
   const recibidoNum = parseNumeroPositivo(recibido);
   const vuelto = pago === "efectivo" ? Math.max(0, recibidoNum - totalVenta) : 0;
   const falta = recibidoNum < totalVenta;
@@ -868,7 +868,7 @@ export function PosScreen({
             vistaMobile === "ticket" ? "bg-emerald-500 text-slate-950" : "text-slate-400 hover:text-white"
           )}
         >
-          <Receipt className="size-4" /> Ticket ({cantidadItems}) · {formatARS(totalVenta)}
+          <Receipt className="size-4" /> Ticket ({formatCantidad(cantidadItems)}) · {formatARS(totalVenta)}
         </button>
       </div>
 
@@ -1105,7 +1105,7 @@ export function PosScreen({
             <div className="panel shrink-0 flex items-center justify-between gap-3 border-emerald-400/30 bg-[#111a2f] px-3.5 py-2.5 md:hidden">
               <div className="min-w-0">
                 <p className="text-[11px] font-medium text-slate-400">
-                  {cantidadItems} {cantidadItems === 1 ? "ítem" : "ítems"} en ticket
+                  {formatCantidad(cantidadItems)} {cantidadItems === 1 ? "ítem" : "ítems"} en ticket
                 </p>
                 <p className="text-lg font-extrabold text-emerald-400 leading-tight">
                   {formatARS(totalVenta)}
@@ -1132,7 +1132,7 @@ export function PosScreen({
             <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Receipt className="size-4 text-emerald-400" />
-                <h2 className="font-semibold text-sm">El Ticket ({cantidadItems})</h2>
+                <h2 className="font-semibold text-sm">El Ticket ({formatCantidad(cantidadItems)})</h2>
               </div>
               <div className="flex items-center gap-2">
                 {ultimoTicket && (

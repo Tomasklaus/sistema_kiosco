@@ -21,6 +21,7 @@ import {
   paginarConsulta,
   resumenHistorialVacio,
 } from "@/lib/ventas-consulta";
+import { formatCantidadResumen } from "@/lib/utils";
 import type {
   AfipConfigPublic,
   AfipStatus,
@@ -180,7 +181,7 @@ function mapearVentasHistorial(
     const items = (v.venta_items as Array<{ nombre_producto: string; cantidad: number }> | null) ?? [];
     const resumenItems = items
       .slice(0, 3)
-      .map((it) => `${it.nombre_producto} ×${Number(it.cantidad)}`)
+      .map((it) => `${it.nombre_producto} ×${formatCantidadResumen(Number(it.cantidad))}`)
       .join(", ");
     const extra = items.length > 3 ? ` (+${items.length - 3})` : "";
 

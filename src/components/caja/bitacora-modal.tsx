@@ -58,7 +58,7 @@ function ingresosCercanos(m: MovimientoBitacora, ingresos: IngresoStockRow[]) {
 function textoCercano(i: IngresoStockRow & { deltaMin: number }) {
   const u = unidadesEntrada(i.items);
   const cuando = i.deltaMin === 0 ? "mismo minuto" : i.deltaMin > 0 ? `+${i.deltaMin} min` : `${-i.deltaMin} min antes`;
-  return `+${u} u. · ${cuando} · ${i.usuario}`;
+  return `+${formatCantidad(u)} u. · ${cuando} · ${i.usuario}`;
 }
 
 export function BitacoraModal({ inicial, onClose }: { inicial: BitacoraData | null; onClose: () => void }) {

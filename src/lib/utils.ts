@@ -58,9 +58,18 @@ export function parseNumeroPositivo(valor: string | number | null | undefined): 
   return n === null ? 0 : Math.max(0, n);
 }
 
-/** Muestra 2000 con separador de miles (es-AR) en un input de stock. */
+/** Redondea una cantidad a 3 decimales para eliminar ruido binario de punto flotante. */
+export const redondearCantidad3 = (n: number): number => {
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+};
+
+/** Muestra cantidades con separador de miles (es-AR) y hasta 3 decimales limpios. */
 export const formatCantidad = (n: number) =>
-  Number.isFinite(n) ? new Intl.NumberFormat("es-AR", { maximumFractionDigits: 3 }).format(n) : "";
+  Number.isFinite(n)
+    ? new Intl.NumberFormat("es-AR", { maximumFractionDigits: 3 }).format(redondearCantidad3(n))
+    : "";
 
 /**
  * Peso en kg con hasta 3 decimales y sufijo "kg" (es-AR): `0.35` → "0,35 kg".
@@ -74,6 +83,19 @@ export const formatKg = (kg: number) =>
  */
 export const formatCantidadVenta = (cantidad: number, unidad: "unit" | "kg") =>
   unidad === "kg" ? formatKg(cantidad) : `${formatCantidad(cantidad)} u.`;
+
+/**
+ * Formatea una cantidad acumulada para rankings y resúmenes:
+ * - Enteros por unidad: `"4"`
+ * - Pesables o fraccionados: `"1,235 kg"` (hasta 3 decimales, es-AR)
+ */
+export const formatCantidadResumen = (cantidad: number, unidad?: "unit" | "kg"): string => {
+  if (!Number.isFinite(cantidad)) return "0";
+  const valor = redondearCantidad3(cantidad);
+  const texto = formatCantidad(valor);
+  const esPesableOFraccionado = unidad === "kg" || !Number.isInteger(valor);
+  return esPesableOFraccionado ? `${texto} kg` : texto;
+};
 
 /**
  * Convierte gramos a kilos con 3 decimales (250 → 0.25) evitando las colas

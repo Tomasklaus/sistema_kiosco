@@ -296,7 +296,7 @@ export interface ReporteData {
   total: number;
   horas: number[]; // 24 posiciones, monto vendido por hora
   pagos: Record<MetodoPago, number>;
-  topUnidades: [string, number][];
+  topUnidades: [string, number, UnidadVenta?][];
   topRentabilidad: [string, number][];
   periodo: PeriodoResuelto;
   negocioNombre: string;
