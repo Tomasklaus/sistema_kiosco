@@ -3,40 +3,41 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Activity,
+  Ban,
+  Calendar,
   CalendarPlus,
   CheckCircle2,
-  Clock,
-  PauseCircle,
-  PlayCircle,
-  Search,
-  Sparkles,
-  XCircle,
-  ShieldCheck,
-  Store,
-  Users,
-  DollarSign,
-  TrendingUp,
-  Download,
-  RefreshCw,
-  CreditCard,
-  Activity,
-  Layers,
   ChevronDown,
   ChevronUp,
+  CreditCard,
+  DollarSign,
+  Download,
+  Layers,
+  PauseCircle,
+  PlayCircle,
+  Power,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Store,
+  TrendingUp,
   UserCheck,
   UserX,
-  ExternalLink,
-  MessageCircle,
+  Users,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   adminAgregarDiasSuscripcion,
   adminCambiarEstadoSuscripcion,
   adminCambiarEstadoTenant,
+  adminEstablecerFechaFinSuscripcion,
   adminToggleSuperAdmin,
-  type PanelAdminData,
   type AdminTenant,
   type AdminUsuario,
+  type PanelAdminData,
 } from "@/actions/admin";
 import { cn, formatARS } from "@/lib/utils";
 
@@ -49,6 +50,18 @@ const fecha = (iso: string | null | undefined) =>
         timeZone: "America/Argentina/Buenos_Aires",
       })
     : "—";
+
+const toArgInputDate = (iso: string | null | undefined): string => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+};
 
 function KpiCard({
   titulo,
@@ -81,7 +94,9 @@ function KpiCard({
           <Icon className="size-4" />
         </div>
       </div>
-      <p className={cn("mt-3 text-3xl font-extrabold tracking-tight", colorTexto)}>{valor}</p>
+      <p className={cn("mt-3 text-2xl sm:text-3xl font-extrabold tracking-tight", colorTexto)}>
+        {valor}
+      </p>
       {subtitulo && <p className="mt-1 text-xs opacity-80 font-medium">{subtitulo}</p>}
     </div>
   );
@@ -124,20 +139,23 @@ function Barras({
 }
 
 function BadgeSuscripcion({ tenant }: { tenant: AdminTenant }) {
-  const estado = tenant.suscripcion_estado ?? "prueba";
-  const dias = tenant.dias_restantes ?? 7;
-  const vencida = (estado === "prueba" || estado === "activa") && dias < 0;
+  const dias = tenant.dias_restantes;
 
-  if (vencida) {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
-        <XCircle className="size-3" />
-        Vencida ({Math.abs(dias)}d)
-      </span>
-    );
-  }
-
-  switch (estado) {
+  switch (tenant.estado_efectivo) {
+    case "suspendido":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/20 px-2.5 py-0.5 text-[10px] font-bold text-rose-300">
+          <Ban className="size-3" />
+          Suspendido
+        </span>
+      );
+    case "vencida":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
+          <XCircle className="size-3" />
+          Vencida ({dias < 0 ? `${Math.abs(dias)}d` : "hoy"})
+        </span>
+      );
     case "activa":
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
@@ -153,19 +171,11 @@ function BadgeSuscripcion({ tenant }: { tenant: AdminTenant }) {
         </span>
       );
     case "pausada":
+    default:
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
           <PauseCircle className="size-3" />
           Pausada
-        </span>
-      );
-    case "inactiva":
-    case "cancelada":
-    default:
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-slate-500/30 bg-slate-500/15 px-2.5 py-0.5 text-[10px] font-bold text-slate-400">
-          <XCircle className="size-3" />
-          {estado === "cancelada" ? "Cancelada" : "Inactiva"}
         </span>
       );
   }
@@ -186,12 +196,12 @@ export function AdminScreen({
   const [busqueda, setBusqueda] = useState("");
   const [filtroEstado, setFiltroEstado] = useState<string>("todos");
   const [diasCustomPorTenant, setDiasCustomPorTenant] = useState<Record<string, string>>({});
+  const [fechaCustomPorTenant, setFechaCustomPorTenant] = useState<Record<string, string>>({});
   const [expandedTenantId, setExpandedTenantId] = useState<string | null>(null);
-
-  const ahora = Date.now();
+  const [ahora] = useState(() => Date.now());
 
   const handleAgregarDias = (tenant: AdminTenant, dias: number) => {
-    if (!Number.isFinite(dias) || dias === 0) {
+    if (!Number.isFinite(dias) || Math.trunc(dias) === 0) {
       toast.error("Ingresá una cantidad de días válida distinta de 0");
       return;
     }
@@ -202,9 +212,29 @@ export function AdminScreen({
         return;
       }
       toast.success(
-        `${dias > 0 ? `+${dias}` : dias} días aplicados a "${tenant.nombre}" (vence ${fecha(res.data?.fecha_fin)})`
+        `${dias > 0 ? `+${Math.trunc(dias)}` : Math.trunc(dias)} días aplicados a "${tenant.nombre}" (vence ${fecha(res.data?.fecha_fin)})`
       );
       setDiasCustomPorTenant((prev) => ({ ...prev, [tenant.id]: "" }));
+      router.refresh();
+    });
+  };
+
+  const handleEstablecerFecha = (tenant: AdminTenant) => {
+    const valorFecha =
+      fechaCustomPorTenant[tenant.id] ?? toArgInputDate(tenant.suscripcion_fecha_fin);
+    if (!valorFecha) {
+      toast.error("Seleccioná una fecha de vencimiento");
+      return;
+    }
+    startTransition(async () => {
+      const res = await adminEstablecerFechaFinSuscripcion(tenant.id, valorFecha, true);
+      if (!res.ok) {
+        toast.error(res.error || "No se pudo actualizar la fecha de vencimiento");
+        return;
+      }
+      toast.success(
+        `Vencimiento de "${tenant.nombre}" fijado al ${fecha(res.data?.fecha_fin)} (estado: ${res.data?.estado})`
+      );
       router.refresh();
     });
   };
@@ -240,8 +270,8 @@ export function AdminScreen({
       }
       toast.success(
         nuevoEstado
-          ? `Comercio "${tenant.nombre}" reactivado con éxito`
-          : `Comercio "${tenant.nombre}" pausado preventivamente`
+          ? `Comercio "${tenant.nombre}" activado con éxito`
+          : `Comercio "${tenant.nombre}" suspendido con éxito`
       );
       router.refresh();
     });
@@ -272,24 +302,31 @@ export function AdminScreen({
     const encabezados = [
       "ID",
       "Nombre",
-      "Estado_Negocio",
+      "Estado_Comercio",
+      "Estado_Efectivo",
       "Fecha_Alta",
       "Dueño_Email",
       "Dueño_Nombre",
       "Usuarios",
       "Productos",
-      "Ventas",
-      "Total_Facturado_ARS",
+      "Ventas_Totales",
+      "Facturacion_Total_ARS",
+      "Ventas_Mes",
+      "Facturacion_Mes_ARS",
+      "Ultima_Venta",
       "Estado_Suscripcion",
       "Plan",
       "Dias_Restantes",
       "Fecha_Fin_Suscripcion",
+      "Ultimo_Pago_Fecha",
+      "Ultimo_Pago_Monto",
     ];
 
     const filas = tenants.map((t) => [
       t.id,
       `"${t.nombre.replace(/"/g, '""')}"`,
-      t.activo ? "Activo" : "Pausado",
+      t.activo ? "Activo" : "Suspendido",
+      t.estado_efectivo,
       t.created_at,
       t.owner_email ?? "",
       `"${(t.owner_nombre ?? "").replace(/"/g, '""')}"`,
@@ -297,10 +334,15 @@ export function AdminScreen({
       t.productos,
       t.ventas,
       t.monto,
+      t.ventas_mes,
+      t.monto_mes,
+      t.ultima_venta ?? "",
       t.suscripcion_estado ?? "prueba",
       `"${(t.suscripcion_plan ?? "").replace(/"/g, '""')}"`,
-      t.dias_restantes ?? 0,
+      t.dias_restantes,
       t.suscripcion_fecha_fin ?? "",
+      t.ultimo_pago?.fecha ?? "",
+      t.ultimo_pago ? `${t.ultimo_pago.monto} ${t.ultimo_pago.moneda}` : "",
     ]);
 
     const csvContent =
@@ -326,12 +368,7 @@ export function AdminScreen({
       (t.owner_nombre ?? "").toLowerCase().includes(q);
     if (!coincideTexto) return false;
     if (filtroEstado === "todos") return true;
-    const est = t.suscripcion_estado ?? "prueba";
-    const vencida = (est === "prueba" || est === "activa") && (t.dias_restantes ?? 7) < 0;
-    if (filtroEstado === "vencida") return vencida;
-    if (filtroEstado === "activa") return est === "activa" && !vencida;
-    if (filtroEstado === "prueba") return est === "prueba" && !vencida;
-    return est === filtroEstado && !vencida;
+    return t.estado_efectivo === filtroEstado;
   });
 
   const usuariosFiltrados = usuarios.filter((u) => {
@@ -461,42 +498,44 @@ export function AdminScreen({
       {activeTab === "general" && (
         <div className="space-y-5">
           {/* Tarjetas Principales KPI */}
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard
-              titulo="Facturación Histórica"
+              titulo="Comercios Totales"
+              valor={`${r.negocios}`}
+              subtitulo={`${r.comercios_operativos} operativos · ${r.comercios_inactivos} venc./inactivos`}
+              icono={Store}
+              gradiente="from-violet-500/20 to-violet-500/5"
+              borde="border-violet-500/30"
+              colorTexto="text-violet-300"
+            />
+            <KpiCard
+              titulo="Abonos & Cobros SaaS"
+              valor={formatARS(r.abonos_estimados_mensuales_ars)}
+              subtitulo={`Cobrado hist.: ${formatARS(r.ingresos_cobrados_ars)}${
+                r.ingresos_cobrados_usd > 0 ? ` + US$${r.ingresos_cobrados_usd}` : ""
+              } (${r.pagos_aprobados_count} pagos)`}
+              icono={CreditCard}
+              gradiente="from-cyan-500/20 to-cyan-500/5"
+              borde="border-cyan-500/30"
+              colorTexto="text-cyan-300"
+            />
+            <KpiCard
+              titulo="Ventas Plataforma"
               valor={formatARS(Number(r.monto_total))}
-              subtitulo={`${r.ventas_total} ventas procesadas`}
+              subtitulo={`${r.ventas_total} totales · Mes: ${r.ventas_mes} (${formatARS(Number(r.monto_mes))})`}
               icono={DollarSign}
               gradiente="from-emerald-500/20 to-emerald-500/5"
               borde="border-emerald-500/30"
               colorTexto="text-emerald-300"
             />
             <KpiCard
-              titulo="Facturado (30 Días)"
-              valor={formatARS(Number(r.monto_30d))}
-              subtitulo={`${r.ventas_30d} ventas este mes`}
+              titulo="Actividad & Ticket"
+              valor={`${r.activos_7d} de ${r.negocios}`}
+              subtitulo={`${r.porcentaje_activos}% vendió en 7d · Ticket ${formatARS(r.ticket_promedio)}`}
               icono={TrendingUp}
               gradiente="from-teal-500/20 to-teal-500/5"
               borde="border-teal-500/30"
               colorTexto="text-teal-300"
-            />
-            <KpiCard
-              titulo="Ticket Promedio"
-              valor={formatARS(r.ticket_promedio)}
-              subtitulo="Promedio por venta completada"
-              icono={Activity}
-              gradiente="from-sky-500/20 to-sky-500/5"
-              borde="border-sky-500/30"
-              colorTexto="text-sky-300"
-            />
-            <KpiCard
-              titulo="Comercios Activos"
-              valor={`${r.activos_7d} de ${r.negocios}`}
-              subtitulo={`${r.porcentaje_activos}% con ventas en 7 días`}
-              icono={Store}
-              gradiente="from-violet-500/20 to-violet-500/5"
-              borde="border-violet-500/30"
-              colorTexto="text-violet-300"
             />
           </div>
 
@@ -507,9 +546,11 @@ export function AdminScreen({
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <CreditCard className="size-4 text-emerald-400" />
-                  Volumen por Medio de Cobro
+                  Volumen por Medio de Cobro (POS)
                 </h3>
-                <span className="text-xs text-slate-400">Total histórico</span>
+                <span className="text-xs text-slate-400">
+                  Últimos 30d: {formatARS(Number(r.monto_30d))} ({r.ventas_30d} v.)
+                </span>
               </div>
               <div className="space-y-3">
                 {Object.entries(r.desglose_pagos).length === 0 ? (
@@ -538,7 +579,7 @@ export function AdminScreen({
               </div>
             </div>
 
-            {/* Parque de Suscripciones */}
+            {/* Parque de Suscripciones (mutuamente excluyente, suma = r.negocios) */}
             <div className="panel p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
@@ -547,24 +588,18 @@ export function AdminScreen({
                 </h3>
                 <span className="text-xs text-slate-400">{r.negocios} comercios</span>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/10 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-cyan-300 flex items-center gap-1">
-                    <Sparkles className="size-3" /> En Prueba (7d)
-                  </p>
-                  <p className="mt-1 text-2xl font-bold text-white">{r.desglose_suscripciones.prueba}</p>
-                </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3">
                   <p className="text-[11px] font-semibold uppercase text-emerald-300 flex items-center gap-1">
-                    <CheckCircle2 className="size-3" /> Suscripción Activa
+                    <CheckCircle2 className="size-3" /> Activas
                   </p>
                   <p className="mt-1 text-2xl font-bold text-white">{r.desglose_suscripciones.activa}</p>
                 </div>
-                <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-amber-300 flex items-center gap-1">
-                    <PauseCircle className="size-3" /> Pausados
+                <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/10 p-3">
+                  <p className="text-[11px] font-semibold uppercase text-cyan-300 flex items-center gap-1">
+                    <Sparkles className="size-3" /> En Prueba
                   </p>
-                  <p className="mt-1 text-2xl font-bold text-white">{r.desglose_suscripciones.pausada}</p>
+                  <p className="mt-1 text-2xl font-bold text-white">{r.desglose_suscripciones.prueba}</p>
                 </div>
                 <div className="rounded-xl border border-red-500/20 bg-red-500/10 p-3">
                   <p className="text-[11px] font-semibold uppercase text-red-300 flex items-center gap-1">
@@ -572,10 +607,23 @@ export function AdminScreen({
                   </p>
                   <p className="mt-1 text-2xl font-bold text-white">{r.desglose_suscripciones.vencida}</p>
                 </div>
+                <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3">
+                  <p className="text-[11px] font-semibold uppercase text-amber-300 flex items-center gap-1">
+                    <PauseCircle className="size-3" /> Pausados
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-white">{r.desglose_suscripciones.pausada}</p>
+                </div>
+                <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 col-span-2 sm:col-span-2">
+                  <p className="text-[11px] font-semibold uppercase text-rose-300 flex items-center gap-1">
+                    <Ban className="size-3" /> Suspendidos (Acceso deshabilitado)
+                  </p>
+                  <p className="mt-1 text-2xl font-bold text-white">{r.desglose_suscripciones.suspendido}</p>
+                </div>
               </div>
               <p className="text-xs text-slate-400 pt-1">
                 Nuevos comercios sumados en los últimos 7 días:{" "}
-                <strong className="text-emerald-400">+{r.nuevos_7d}</strong>
+                <strong className="text-emerald-400">+{r.nuevos_7d}</strong> · Usuarios globales:{" "}
+                <strong className="text-white">{r.usuarios}</strong>
               </p>
             </div>
           </div>
@@ -605,10 +653,10 @@ export function AdminScreen({
           <div className="panel flex flex-wrap items-center justify-between gap-3 p-4">
             <div>
               <h3 className="text-sm font-bold text-white">
-                Gestión de Comercios & Planes ({tenantsFiltrados.length})
+                Gestión de Comercios & Planes ({tenantsFiltrados.length} de {tenants.length})
               </h3>
               <p className="text-xs text-slate-400">
-                Podés pausar el acceso, sumar o restar días libremente, o alternar planes a cualquier comercio.
+                Activá o suspendé comercios, sumá/restá días o fijá la fecha exacta de vencimiento.
               </p>
             </div>
 
@@ -628,11 +676,12 @@ export function AdminScreen({
                 onChange={(e) => setFiltroEstado(e.target.value)}
                 className="rounded-xl border border-white/10 bg-black/40 px-3 py-1.5 text-xs text-white outline-none focus:border-emerald-400"
               >
-                <option value="todos">Todos los estados</option>
-                <option value="prueba">En prueba gratis</option>
-                <option value="activa">Suscripción activa</option>
-                <option value="pausada">Pausados</option>
-                <option value="vencida">Vencidos</option>
+                <option value="todos">Todos ({tenants.length})</option>
+                <option value="activa">Activos ({r.desglose_suscripciones.activa})</option>
+                <option value="prueba">En prueba ({r.desglose_suscripciones.prueba})</option>
+                <option value="vencida">Vencidos ({r.desglose_suscripciones.vencida})</option>
+                <option value="pausada">Pausados ({r.desglose_suscripciones.pausada})</option>
+                <option value="suspendido">Suspendidos ({r.desglose_suscripciones.suspendido})</option>
               </select>
             </div>
           </div>
@@ -644,25 +693,27 @@ export function AdminScreen({
                 <tr>
                   <th className="px-4 py-3">Comercio / Dueño</th>
                   <th>Alta</th>
-                  <th>Suscripción</th>
-                  <th>Vencimiento</th>
+                  <th>Plan & Estado</th>
+                  <th>Vencimiento & Últ. Pago</th>
                   <th className="text-right">Productos</th>
-                  <th className="text-right">Ventas</th>
-                  <th className="text-right">Facturación</th>
+                  <th className="text-right">Ventas (Mes / Tot.)</th>
+                  <th className="text-right">Últ. Actividad</th>
                   <th className="px-4 text-right">Acciones SuperAdmin</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
                 {tenantsFiltrados.map((t) => {
                   const vendioReciente =
-                    t.ultima_venta && ahora - new Date(t.ultima_venta).getTime() < 7 * 86400_000;
+                    t.ultima_venta && ahora - new Date(t.ultima_venta).getTime() < 7 * 86_400_000;
                   const estadoSub = t.suscripcion_estado ?? "prueba";
                   const estaPausada = estadoSub === "pausada";
                   const customVal = diasCustomPorTenant[t.id] ?? "";
+                  const dateInputVal =
+                    fechaCustomPorTenant[t.id] ?? toArgInputDate(t.suscripcion_fecha_fin);
                   const isExpanded = expandedTenantId === t.id;
 
                   return (
-                    <tr key={t.id} className="hover:bg-white/[0.02] transition-colors">
+                    <tr key={t.id} className="hover:bg-white/[0.02] transition-colors align-top">
                       {/* Nombre y Dueño */}
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
@@ -670,17 +721,17 @@ export function AdminScreen({
                             className={cn(
                               "size-2.5 rounded-full shrink-0",
                               !t.activo
-                                ? "bg-red-500 ring-2 ring-red-500/20"
+                                ? "bg-rose-500 ring-2 ring-rose-500/20"
                                 : vendioReciente
-                                ? "bg-emerald-400 ring-2 ring-emerald-400/20"
-                                : "bg-slate-600"
+                                  ? "bg-emerald-400 ring-2 ring-emerald-400/20"
+                                  : "bg-slate-600"
                             )}
                             title={
                               !t.activo
                                 ? "Comercio deshabilitado por SuperAdmin"
                                 : vendioReciente
-                                ? "Vendió en los últimos 7 días"
-                                : "Sin ventas recientes"
+                                  ? "Vendió en los últimos 7 días"
+                                  : "Sin ventas recientes"
                             }
                           />
                           <button
@@ -708,145 +759,212 @@ export function AdminScreen({
                               Equipo de Trabajo ({t.miembros?.length ?? 0}):
                             </p>
                             <div className="space-y-1">
-                              {t.miembros?.map((m) => (
-                                <div key={m.id} className="flex items-center justify-between text-xs text-slate-400">
-                                  <span>
-                                    {m.nombre || "Usuario"} ({m.email})
-                                  </span>
-                                  <span className="font-mono text-[10px] uppercase text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">
-                                    {m.rol}
-                                  </span>
-                                </div>
-                              ))}
+                              {t.miembros?.length ? (
+                                t.miembros.map((m) => (
+                                  <div
+                                    key={m.id}
+                                    className="flex items-center justify-between text-xs text-slate-400"
+                                  >
+                                    <span>
+                                      {m.nombre || "Usuario"} ({m.email || "sin email"})
+                                    </span>
+                                    <span className="font-mono text-[10px] uppercase text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                                      {m.rol}
+                                    </span>
+                                  </div>
+                                ))
+                              ) : (
+                                <p className="text-xs text-slate-500">Sin miembros registrados</p>
+                              )}
                             </div>
-                            <div className="pt-2 border-t border-white/5 flex items-center justify-between">
-                              <span className="text-[11px] text-slate-400">
-                                Estado de acceso general del local:
-                              </span>
-                              <button
-                                type="button"
-                                disabled={pending}
-                                onClick={() => handleToggleTenantActivo(t)}
-                                className={cn(
-                                  "text-[11px] font-bold px-2 py-0.5 rounded transition",
-                                  t.activo
-                                    ? "bg-red-500/20 text-red-300 hover:bg-red-500/30"
-                                    : "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
-                                )}
-                              >
-                                {t.activo ? "Pausar Comercio Completo" : "Reactivar Comercio"}
-                              </button>
+                            <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[11px] text-slate-400">
+                              <span>ID: {t.id.slice(0, 8)}…</span>
+                              <span>Proveedor: {t.suscripcion_proveedor || "manual"}</span>
                             </div>
                           </div>
                         )}
                       </td>
 
                       {/* Fecha de alta */}
-                      <td className="text-xs text-slate-400">{fecha(t.created_at)}</td>
-
-                      {/* Estado Suscripción */}
-                      <td>
-                        <BadgeSuscripcion tenant={t} />
-                        <p className="text-[10px] text-slate-500 mt-0.5">{t.suscripcion_plan}</p>
+                      <td className="py-3 text-xs text-slate-400 whitespace-nowrap">
+                        {fecha(t.created_at)}
                       </td>
 
-                      {/* Vencimiento */}
-                      <td className="text-xs text-slate-300">{fecha(t.suscripcion_fecha_fin)}</td>
+                      {/* Estado Suscripción y Plan */}
+                      <td className="py-3">
+                        <BadgeSuscripcion tenant={t} />
+                        <p className="text-[10px] text-slate-400 mt-1">{t.suscripcion_plan}</p>
+                      </td>
+
+                      {/* Vencimiento y Último Pago */}
+                      <td className="py-3 text-xs">
+                        <p className="text-slate-200 font-medium">
+                          {fecha(t.suscripcion_fecha_fin)}
+                        </p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          {t.ultimo_pago
+                            ? `Últ. pago: ${fecha(t.ultimo_pago.fecha)} (${
+                                t.ultimo_pago.moneda === "USD"
+                                  ? `US$${t.ultimo_pago.monto}`
+                                  : formatARS(t.ultimo_pago.monto)
+                              })`
+                            : "Sin pagos"}
+                        </p>
+                      </td>
 
                       {/* Productos */}
-                      <td className="text-right text-xs text-slate-300">{t.productos}</td>
+                      <td className="py-3 text-right text-xs text-slate-300">{t.productos}</td>
 
-                      {/* Ventas */}
-                      <td className="text-right text-xs text-slate-300">{t.ventas}</td>
-
-                      {/* Monto */}
-                      <td className="text-right text-xs font-semibold text-emerald-400">
-                        {formatARS(Number(t.monto))}
+                      {/* Ventas del Mes / Totales + Facturación */}
+                      <td className="py-3 text-right text-xs">
+                        <p className="text-slate-200 font-medium">
+                          {t.ventas_mes} mes / {t.ventas} tot.
+                        </p>
+                        <p className="text-[11px] font-semibold text-emerald-400">
+                          {formatARS(Number(t.monto))}
+                        </p>
                       </td>
 
-                      {/* Acciones */}
-                      <td className="px-4 py-2.5">
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
-                          {/* Sumar 7 o 30 días */}
-                          <button
-                            type="button"
-                            disabled={pending}
-                            onClick={() => handleAgregarDias(t, 7)}
-                            title="Sumar 7 días"
-                            className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] font-bold text-cyan-300 transition hover:bg-cyan-500/20 disabled:opacity-50"
-                          >
-                            +7d
-                          </button>
-                          <button
-                            type="button"
-                            disabled={pending}
-                            onClick={() => handleAgregarDias(t, 30)}
-                            title="Sumar 30 días"
-                            className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-bold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
-                          >
-                            +30d
-                          </button>
+                      {/* Última Venta / Actividad */}
+                      <td className="py-3 text-right text-xs">
+                        <p className="text-slate-300">
+                          {t.ultima_venta ? fecha(t.ultima_venta) : "Sin ventas"}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          Act: {fecha(t.ultima_actividad)}
+                        </p>
+                      </td>
 
-                          {/* Entrada manual de días */}
-                          <div className="flex items-center rounded-lg border border-white/10 bg-black/50 px-1.5 py-0.5">
-                            <input
-                              type="number"
-                              value={customVal}
-                              onChange={(e) =>
-                                setDiasCustomPorTenant((prev) => ({
-                                  ...prev,
-                                  [t.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="±días"
-                              className="w-12 bg-transparent text-center text-[11px] text-white outline-none placeholder:text-slate-500"
-                            />
-                            <button
-                              type="button"
-                              disabled={pending || !customVal.trim()}
-                              onClick={() => handleAgregarDias(t, Number(customVal))}
-                              title="Aplicar días (positivo suma, negativo resta)"
-                              className="rounded p-1 text-sky-400 hover:bg-white/10 disabled:opacity-40"
-                            >
-                              <CalendarPlus className="size-3.5" />
-                            </button>
-                          </div>
-
-                          {/* Alternar estado de suscripción */}
-                          {estaPausada ? (
+                      {/* Acciones Operativas */}
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col items-end gap-1.5">
+                          {/* Fila 1: Sumar/restar días y fecha exacta */}
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               type="button"
                               disabled={pending}
-                              onClick={() => handleCambiarEstado(t, "activa")}
-                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-300 transition hover:bg-emerald-500/30 disabled:opacity-50"
+                              onClick={() => handleAgregarDias(t, 7)}
+                              title="Sumar 7 días"
+                              className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] font-bold text-cyan-300 transition hover:bg-cyan-500/20 disabled:opacity-50"
                             >
-                              <PlayCircle className="size-3.5" />
-                              Activar
+                              +7d
                             </button>
-                          ) : (
-                            <>
-                              {estadoSub !== "activa" && (
-                                <button
-                                  type="button"
-                                  disabled={pending}
-                                  onClick={() => handleCambiarEstado(t, "activa")}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
-                                >
-                                  <CheckCircle2 className="size-3" />
-                                  Activar
-                                </button>
-                              )}
+                            <button
+                              type="button"
+                              disabled={pending}
+                              onClick={() => handleAgregarDias(t, 30)}
+                              title="Sumar 30 días"
+                              className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-bold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
+                            >
+                              +30d
+                            </button>
+
+                            <div className="flex items-center rounded-lg border border-white/10 bg-black/50 px-1.5 py-0.5">
+                              <input
+                                type="number"
+                                value={customVal}
+                                onChange={(e) =>
+                                  setDiasCustomPorTenant((prev) => ({
+                                    ...prev,
+                                    [t.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="±días"
+                                className="w-12 bg-transparent text-center text-[11px] text-white outline-none placeholder:text-slate-500"
+                              />
+                              <button
+                                type="button"
+                                disabled={pending || !customVal.trim()}
+                                onClick={() => handleAgregarDias(t, Number(customVal))}
+                                title="Aplicar días (positivo suma, negativo resta)"
+                                className="rounded p-1 text-sky-400 hover:bg-white/10 disabled:opacity-40"
+                              >
+                                <CalendarPlus className="size-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Fila 2: Fecha exacta de vencimiento + Activar/Pausar + Activar/Suspender Comercio */}
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <div className="flex items-center rounded-lg border border-white/10 bg-black/50 px-1.5 py-0.5">
+                              <input
+                                type="date"
+                                value={dateInputVal}
+                                onChange={(e) =>
+                                  setFechaCustomPorTenant((prev) => ({
+                                    ...prev,
+                                    [t.id]: e.target.value,
+                                  }))
+                                }
+                                title="Fijar fecha exacta de vencimiento"
+                                className="bg-transparent text-[11px] text-slate-200 outline-none [color-scheme:dark]"
+                              />
+                              <button
+                                type="button"
+                                disabled={pending || !dateInputVal}
+                                onClick={() => handleEstablecerFecha(t)}
+                                title="Guardar fecha exacta de vencimiento y activar"
+                                className="rounded p-1 text-emerald-400 hover:bg-white/10 disabled:opacity-40"
+                              >
+                                <Calendar className="size-3.5" />
+                              </button>
+                            </div>
+
+                            {estaPausada ? (
                               <button
                                 type="button"
                                 disabled={pending}
-                                onClick={() => handleCambiarEstado(t, "pausada")}
-                                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-50"
+                                onClick={() => handleCambiarEstado(t, "activa")}
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-2 py-1 text-[11px] font-bold text-emerald-300 transition hover:bg-emerald-500/30 disabled:opacity-50"
                               >
-                                <PauseCircle className="size-3" />
-                                Pausar
+                                <PlayCircle className="size-3" />
+                                Activar Plan
                               </button>
-                            </>
-                          )}
+                            ) : (
+                              <>
+                                {t.estado_efectivo !== "activa" && (
+                                  <button
+                                    type="button"
+                                    disabled={pending}
+                                    onClick={() => handleCambiarEstado(t, "activa")}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
+                                  >
+                                    <CheckCircle2 className="size-3" />
+                                    Activar Plan
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={pending}
+                                  onClick={() => handleCambiarEstado(t, "pausada")}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-50"
+                                >
+                                  <PauseCircle className="size-3" />
+                                  Pausar Plan
+                                </button>
+                              </>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={pending}
+                              onClick={() => handleToggleTenantActivo(t)}
+                              title={
+                                t.activo
+                                  ? "Suspender el acceso completo de este comercio"
+                                  : "Reactivar el acceso de este comercio"
+                              }
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition disabled:opacity-50",
+                                t.activo
+                                  ? "border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                                  : "border-emerald-500/40 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
+                              )}
+                            >
+                              <Power className="size-3" />
+                              {t.activo ? "Desactivar" : "Reactivar"}
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -994,10 +1112,18 @@ export function AdminScreen({
               <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-xs uppercase tracking-wider text-slate-300">
-                    Base de Datos Supabase
+                    Base de Datos Supabase (Service Role)
                   </span>
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                    <CheckCircle2 className="size-3" /> Conectada
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full border",
+                      salud.serviceRoleConfigurado
+                        ? "text-emerald-400 bg-emerald-500/10 border-emerald-500/20"
+                        : "text-red-400 bg-red-500/10 border-red-500/20"
+                    )}
+                  >
+                    <CheckCircle2 className="size-3" />
+                    {salud.serviceRoleConfigurado ? "Bypass RLS Activo" : "Clave Faltante"}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 font-mono break-all">{salud.supabaseUrl}</p>
@@ -1026,7 +1152,7 @@ export function AdminScreen({
                 </div>
                 <p className="text-xs text-slate-400">
                   {salud.mercadoPagoConfigurado
-                    ? "Tokens de acceso y webhook configurados en .env"
+                    ? "Tokens de acceso y webhook configurados en el servidor"
                     : "No se detectaron tokens de producción"}
                 </p>
               </div>
@@ -1045,7 +1171,7 @@ export function AdminScreen({
                         : "text-amber-400 bg-amber-500/10 border-amber-500/20"
                     )}
                   >
-                    {salud.paypalConfigurado ? "Configurado (Sandbox)" : "Pendiente"}
+                    {salud.paypalConfigurado ? "Configurado" : "Pendiente"}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">

@@ -13,6 +13,7 @@ export interface Sesion {
   rol: RolUsuario;
   negocio: string;
   activo: boolean;
+  tenantActivo: boolean;
   suscripcion: {
     estado: EstadoSuscripcion;
     diasRestantes: number;
@@ -34,13 +35,13 @@ const cargarSesionCached = cache(async (): Promise<Sesion | null> => {
 
   const { data } = await supabase
     .from("profiles")
-    .select("nombre, rol, activo, tenant_id, tenants(nombre)")
+    .select("nombre, rol, activo, tenant_id, tenants(nombre, activo)")
     .eq("id", user.id)
     .maybeSingle();
 
   if (!data) return null;
 
-  const tenant = data.tenants as unknown as { nombre: string } | null;
+  const tenant = data.tenants as unknown as { nombre: string; activo?: boolean | null } | null;
   const tenantId = (data.tenant_id as string | undefined) ?? "";
 
   let subRow: { estado?: string | null; fecha_fin?: string | null } | null = null;
@@ -78,6 +79,7 @@ const cargarSesionCached = cache(async (): Promise<Sesion | null> => {
     rol: data.rol as RolUsuario,
     negocio: tenant?.nombre ?? "Mi negocio",
     activo: data.activo !== false,
+    tenantActivo: tenant?.activo !== false,
     suscripcion: calc,
   };
 });

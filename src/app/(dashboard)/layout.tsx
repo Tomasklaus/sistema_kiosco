@@ -14,8 +14,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
     redirect("/login");
   }
 
-  if (!sesion.activo) {
-    return <AccesoBloqueado nombre={sesion.nombre ?? sesion.email} />;
+  if (!sesion.activo || (!sesion.tenantActivo && !esAdmin)) {
+    return (
+      <AccesoBloqueado
+        nombre={sesion.nombre ?? sesion.email}
+        motivo={!sesion.tenantActivo ? "comercio_suspendido" : "usuario_pausado"}
+      />
+    );
   }
 
   return (
