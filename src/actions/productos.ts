@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { verificarAccesoOperativo } from "@/lib/suscripcion-guard";
 import { nuevoIdOperacion } from "@/lib/utils";
 import {
   normalizarEmoji, normalizarNombreProducto, normalizarUnidadVenta, redondearDinero, redondearStock,
@@ -94,6 +95,9 @@ export async function crearProducto(input: {
   stock: number; stock_minimo: number; categoria_id: string | null; emoji?: string | null;
   acceso_rapido?: boolean; unidad_venta?: UnidadVenta;
 }): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const nombre = normalizarNombreProducto(input.nombre);
   const datos = {
     nombre: nombre ?? "",
@@ -156,6 +160,9 @@ export async function actualizarProducto(
   campos: ProductoEditable,
   contexto?: ContextoStock,
 ): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const payload: ProductoEditable = { ...campos };
 
   if ("nombre" in payload) {
@@ -264,6 +271,9 @@ export async function actualizarProducto(
 
 /** Baja lógica: conserva las ventas históricas y saca el producto de POS/catálogo. */
 export async function eliminarProducto(id: string): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const { error } = await supabase.from("productos")
     .update({ activo: false, updated_at: new Date().toISOString() }).eq("id", id);
@@ -273,6 +283,9 @@ export async function eliminarProducto(id: string): Promise<ActionResult> {
 }
 
 export async function aplicarAumentoCategoria(categoriaId: string, porcentaje: number): Promise<ActionResult<number>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("aplicar_aumento_categoria", {
     p_categoria: categoriaId, p_porcentaje: porcentaje,
@@ -283,6 +296,9 @@ export async function aplicarAumentoCategoria(categoriaId: string, porcentaje: n
 }
 
 export async function cargarDatosDemo(): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const { error } = await supabase.rpc("cargar_datos_demo");
   if (error) return { ok: false, error: error.message };
@@ -329,6 +345,9 @@ export type ResultadoCompraMercaderia = {
 export async function registrarCompraMercaderia(
   input: InputCompraMercaderia,
 ): Promise<ActionResult<ResultadoCompraMercaderia>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const itemsLimpios = (input.items ?? [])
     .map((it) => ({
       producto_id: it.producto_id,

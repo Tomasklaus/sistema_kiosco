@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { obtenerSesion } from "@/actions/sesion";
 import { puedeVerBitacora } from "@/lib/permisos";
+import { verificarAccesoOperativo } from "@/lib/suscripcion-guard";
 import type {
   ActionResult, AfipStatus, BitacoraData, CajaData, IngresoStockRow, MetodoPagoEgreso,
   MovimientoBitacora, RangoBitacora, TurnoBitacora,
@@ -29,6 +30,9 @@ export async function abrirTurno(
   montoInicial: number,
   saldoInicialDigital = 0,
 ): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const { error } = await supabase.rpc("abrir_turno", {
     p_monto_inicial: Math.max(0, Number(montoInicial) || 0),
@@ -70,6 +74,9 @@ export type ContextoEgreso = {
 export async function registrarEgreso(
   monto: number, concepto: string, contexto: ContextoEgreso = {},
 ): Promise<ActionResult<string>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("registrar_egreso", {
     p_monto: monto,
@@ -88,6 +95,9 @@ export async function registrarEgreso(
 export async function cerrarTurno(
   efectivoContado: number,
 ): Promise<ActionResult<{ esperado: number; digital_esperado?: number; contado: number; diferencia: number }>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("cerrar_turno", { p_efectivo_contado: efectivoContado });
   if (error) return { ok: false, error: error.message };
@@ -110,6 +120,9 @@ export async function registrarEgresoConStock(input: {
   /** `efectivo` (sale de la caja) o `mercadopago` (transferencia / MP). */
   metodo_pago?: MetodoPagoEgreso;
 }): Promise<ActionResult<string>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("registrar_egreso_stock", {
     p_monto: input.monto,
@@ -316,8 +329,8 @@ export async function obtenerBitacora(
 
 /** Anula una venta ya cobrada: devuelve stock y registra ambos movimientos. */
 export async function anularVenta(ventaId: string, motivo: string): Promise<ActionResult> {
-  const sesion = await obtenerSesion();
-  if (!sesion?.activo) return { ok: false, error: "No autorizado" };
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
 
   const supabase = await createClient();
   const { error } = await supabase.rpc("anular_venta", { p_venta: ventaId, p_motivo: motivo.trim() || null });

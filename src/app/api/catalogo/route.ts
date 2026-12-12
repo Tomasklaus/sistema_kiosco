@@ -1,21 +1,36 @@
 import { NextResponse } from "next/server";
+import { esPlatformAdmin } from "@/actions/admin";
 import { obtenerCaja } from "@/actions/caja";
 import { listarClientesBasico } from "@/actions/clientes";
 import { listarCombosPos } from "@/actions/combos";
 import { listarCategorias, listarProductosPos } from "@/actions/productos";
 import { obtenerSesion } from "@/actions/sesion";
 import { puedeVerCostos } from "@/lib/permisos";
+import { mensajeBloqueoSuscripcion } from "@/lib/suscripcion";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const sesion = await obtenerSesion();
+    const [sesion, esAdmin] = await Promise.all([
+      obtenerSesion(),
+      esPlatformAdmin(),
+    ]);
     if (!sesion) {
       return NextResponse.json({ ok: false, error: "No autenticado" }, { status: 401 });
     }
     if (!sesion.activo) {
       return NextResponse.json({ ok: false, error: "Usuario inactivo" }, { status: 403 });
+    }
+    if (!esAdmin && !sesion.suscripcion.operativa) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "SUBSCRIPTION_INACTIVE",
+          error: mensajeBloqueoSuscripcion(sesion.suscripcion),
+        },
+        { status: 403 },
+      );
     }
 
     const [productosRes, combosRes, categorias, clientes, caja] = await Promise.all([

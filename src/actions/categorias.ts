@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { verificarAccesoOperativo } from "@/lib/suscripcion-guard";
 import {
   EMOJI_CATEGORIA, EMOJI_POR_CATEGORIA, normalizarEmoji, normalizarNombreCategoria,
 } from "@/lib/producto-ui";
@@ -28,6 +29,9 @@ export async function listarCategoriasConUso(): Promise<CategoriaConUso[]> {
 }
 
 export async function crearCategoria(input: { nombre: string }): Promise<ActionResult<{ id: string; nombre: string }>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const nombre = normalizarNombreCategoria(input.nombre);
   if (!nombre) return { ok: false, error: "El nombre de la categoría es obligatorio" };
 
@@ -48,6 +52,9 @@ export async function crearCategoria(input: { nombre: string }): Promise<ActionR
  * no el nombre), pero su emoji por defecto cambia con el nombre nuevo.
  */
 export async function actualizarCategoria(id: string, input: { nombre: string }): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const nombre = normalizarNombreCategoria(input.nombre);
   if (!nombre) return { ok: false, error: "El nombre de la categoría es obligatorio" };
 
@@ -68,6 +75,9 @@ export async function actualizarCategoria(id: string, input: { nombre: string })
  * no tienen uno (equivale a "personalizar el emoji de la categoría").
  */
 export async function aplicarEmojiCategoria(id: string, emoji: string | null): Promise<ActionResult<number>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const limpio = normalizarEmoji(emoji);
   if (!limpio) return { ok: false, error: "Elegí un emoji" };
 
@@ -83,6 +93,9 @@ export async function aplicarEmojiCategoria(id: string, emoji: string | null): P
 
 /** Elimina una categoría. Sus productos quedan "sin categoría" (on delete set null). */
 export async function eliminarCategoria(id: string): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const { error } = await supabase.from("categorias").delete().eq("id", id);
   if (error) return { ok: false, error: error.message };

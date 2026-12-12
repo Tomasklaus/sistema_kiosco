@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { verificarAccesoOperativo } from "@/lib/suscripcion-guard";
 import {
   calcularStockCombo,
   calcularTotalesReferenciaCombo,
@@ -339,6 +340,9 @@ function mensajeErrorCombo(error: { code?: string; message: string }): string {
 }
 
 export async function crearCombo(input: InputCombo): Promise<ActionResult<{ id: string }>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
   const supabase = await createClient();
   const validado = await validarYPrepararCombo(supabase, input);
   if (!validado.ok) return { ok: false, error: validado.error };
@@ -375,6 +379,8 @@ export async function crearCombo(input: InputCombo): Promise<ActionResult<{ id: 
 }
 
 export async function actualizarCombo(id: string, input: InputCombo): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
   if (!UUID_REGEX.test(id)) return { ok: false, error: "Combo inválido" };
 
   const supabase = await createClient();
@@ -411,6 +417,8 @@ export async function actualizarCombo(id: string, input: InputCombo): Promise<Ac
 }
 
 export async function cambiarEstadoCombo(id: string, activo: boolean): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
   if (!UUID_REGEX.test(id)) return { ok: false, error: "Combo inválido" };
   const supabase = await createClient();
   const { error } = await supabase
@@ -427,6 +435,8 @@ export async function toggleFavoritoCombo(
   id: string,
   acceso_rapido: boolean,
 ): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
   if (!UUID_REGEX.test(id)) return { ok: false, error: "Combo inválido" };
   const supabase = await createClient();
   const { error } = await supabase
@@ -440,6 +450,8 @@ export async function toggleFavoritoCombo(
 }
 
 export async function eliminarCombo(id: string): Promise<ActionResult> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
   if (!UUID_REGEX.test(id)) return { ok: false, error: "Combo inválido" };
   const supabase = await createClient();
   const { error } = await supabase.from("combos").delete().eq("id", id);

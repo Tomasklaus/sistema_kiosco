@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { verificarAccesoOperativo } from "@/lib/suscripcion-guard";
 import type { MetodoPago } from "@/types";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -230,6 +231,17 @@ export async function registrarVentaConIdempotencia(
         status: 401,
         retryable: false,
         code: "UNAUTHENTICATED",
+      };
+    }
+
+    const acceso = await verificarAccesoOperativo();
+    if (!acceso.ok) {
+      return {
+        ok: false,
+        error: acceso.error,
+        status: acceso.status,
+        retryable: false,
+        code: acceso.code,
       };
     }
 

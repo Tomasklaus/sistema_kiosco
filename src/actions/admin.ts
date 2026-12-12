@@ -3,6 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createStrictAdminClient, isServiceRoleConfigured } from "@/lib/supabase/admin";
+import {
+  calcularEstadoSuscripcion,
+  type EstadoVigencia,
+} from "@/lib/suscripcion";
 import type { ActionResult, RolUsuario } from "@/types";
 import type { EstadoSuscripcion } from "@/actions/configuracion";
 
@@ -81,6 +85,8 @@ export interface AdminTenant {
   ultima_venta: string | null;
   ultima_actividad: string | null;
   estado_efectivo: EstadoEfectivoTenant;
+  vigencia: EstadoVigencia;
+  dias_gracia_restantes: number;
   suscripcion_id?: string | null;
   suscripcion_estado?: EstadoSuscripcion;
   suscripcion_plan?: string;
@@ -343,7 +349,12 @@ function revalidarRutasAdmin() {
   revalidatePath("/admin");
   revalidatePath("/configuracion");
   revalidatePath("/suscripcion");
+  revalidatePath("/suscripcion-vencida");
   revalidatePath("/pos");
+  revalidatePath("/inventario");
+  revalidatePath("/caja");
+  revalidatePath("/ventas");
+  revalidatePath("/reportes");
   revalidatePath("/", "layout");
 }
 
@@ -609,38 +620,27 @@ export async function obtenerPanelAdmin(): Promise<PanelAdminResult> {
         ultima: null,
       };
 
-      const fechaFin = sub
-        ? (sub.fecha_fin ?? null)
-        : new Date(new Date(t.created_at).getTime() + 7 * 86_400_000).toISOString();
+      const calc = calcularEstadoSuscripcion(
+        sub
+          ? { estado: sub.estado, fecha_fin: sub.fecha_fin }
+          : null,
+        {
+          tenantActivo: t.activo !== false,
+          tenantCreatedAt: t.created_at,
+          ahoraMs: ahora,
+        },
+      );
 
-      const finMs = fechaFin ? new Date(fechaFin).getTime() : null;
-      const diasRestantes =
-        finMs !== null && Number.isFinite(finMs)
-          ? Math.ceil((finMs - ahora) / 86_400_000)
-          : sub?.estado === "activa"
-            ? 30
-            : 0;
-
-      const estadoSub: EstadoSuscripcion =
-        (sub?.estado as EstadoSuscripcion | undefined) ?? "prueba";
-
-      const estaVencidaPorFecha =
-        finMs !== null && Number.isFinite(finMs) && finMs < ahora;
+      const fechaFin = calc.fechaFin;
+      const diasRestantes = calc.diasRestantes;
+      const estadoSub: EstadoSuscripcion = calc.estado;
 
       let estadoEfectivo: EstadoEfectivoTenant;
       if (!t.activo) {
         estadoEfectivo = "suspendido";
-      } else if (!sub) {
-        estadoEfectivo = estaVencidaPorFecha ? "vencida" : "prueba";
       } else if (estadoSub === "pausada") {
         estadoEfectivo = "pausada";
-      } else if (
-        estadoSub === "inactiva" ||
-        estadoSub === "cancelada" ||
-        estadoSub === "pendiente"
-      ) {
-        estadoEfectivo = "vencida";
-      } else if (estaVencidaPorFecha) {
+      } else if (!calc.operativa) {
         estadoEfectivo = "vencida";
       } else if (estadoSub === "activa") {
         estadoEfectivo = "activa";
@@ -681,6 +681,8 @@ export async function obtenerPanelAdmin(): Promise<PanelAdminResult> {
         ultima_venta: statsVenta.ultima,
         ultima_actividad: ultimaActividad,
         estado_efectivo: estadoEfectivo,
+        vigencia: calc.vigencia,
+        dias_gracia_restantes: calc.diasGraciaRestantes,
         suscripcion_id: sub?.id ?? null,
         suscripcion_estado: estadoSub,
         suscripcion_plan:
@@ -850,13 +852,14 @@ export async function adminAgregarDiasSuscripcion(
     const esFutura = nuevaFinDate.getTime() > ahora;
 
     let nuevoEstado: string;
-    if (sub?.estado === "pausada") {
-      nuevoEstado = "pausada";
-    } else if (!esFutura) {
+    if (!esFutura) {
       nuevoEstado =
-        sub?.estado === "activa" || sub?.estado === "prueba" ? sub.estado : "inactiva";
+        sub?.estado === "activa" || sub?.estado === "prueba" || sub?.estado === "pausada"
+          ? sub.estado
+          : "inactiva";
     } else if (
       !sub ||
+      sub.estado === "pausada" ||
       sub.estado === "inactiva" ||
       sub.estado === "cancelada" ||
       sub.estado === "pendiente" ||
@@ -904,6 +907,13 @@ export async function adminAgregarDiasSuscripcion(
       });
 
       if (error) return { ok: false, error: error.message };
+    }
+
+    if (diasInt > 0 && esFutura) {
+      await adminClient
+        .from("tenants")
+        .update({ activo: true, updated_at: ahoraIso })
+        .eq("id", tenantId);
     }
 
     revalidarRutasAdmin();
@@ -993,6 +1003,13 @@ export async function adminEstablecerFechaFinSuscripcion(
       if (error) return { ok: false, error: error.message };
     }
 
+    if (activar && esFutura) {
+      await adminClient
+        .from("tenants")
+        .update({ activo: true, updated_at: ahoraIso })
+        .eq("id", tenantId);
+    }
+
     revalidarRutasAdmin();
     return { ok: true, data: { estado: nuevoEstado, fecha_fin: nuevaFinIso } };
   } catch (err: unknown) {
@@ -1073,6 +1090,13 @@ export async function adminCambiarEstadoSuscripcion(
       });
 
       if (error) return { ok: false, error: error.message };
+    }
+
+    if (estado === "activa" || estado === "prueba") {
+      await adminClient
+        .from("tenants")
+        .update({ activo: true, updated_at: ahoraIso })
+        .eq("id", tenantId);
     }
 
     revalidarRutasAdmin();

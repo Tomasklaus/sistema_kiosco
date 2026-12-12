@@ -22,7 +22,7 @@ import {
   X
 } from "lucide-react";
 import { logout } from "@/actions/auth";
-import type { EstadoSuscripcion } from "@/actions/configuracion";
+import type { EstadoSuscripcionCalculado } from "@/lib/suscripcion";
 import { ConnectionStatusPill } from "@/components/offline/connection-status-pill";
 import { OfflineSyncProvider } from "@/components/offline/offline-sync-provider";
 import { MODULOS_POR_ROL, ROL_LABEL } from "@/lib/permisos";
@@ -69,11 +69,7 @@ export function AppShell({
   rolUsuario?: RolUsuario;
   nombreUsuario?: string;
   nombreNegocio?: string;
-  suscripcion?: {
-    estado: EstadoSuscripcion;
-    diasRestantes: number;
-    operativa: boolean;
-  };
+  suscripcion?: EstadoSuscripcionCalculado;
 }) {
   const path = usePathname();
 
@@ -191,9 +187,29 @@ export function AppShell({
             {/* Indicador de conectividad y cola de ventas offline */}
             <ConnectionStatusPill />
 
-            {/* Pill de período de prueba o alerta de suscripción */}
+            {/* Pill de estado de suscripción / prueba / gracia */}
             {suscripcion && !esAdmin && (
-              suscripcion.operativa && suscripcion.estado === "prueba" ? (
+              suscripcion.vigencia === "gracia" ? (
+                <Link
+                  href={rolUsuario === "cajero" ? "/pos" : "/configuracion"}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-[11px] font-bold text-red-200 transition hover:bg-red-500/25"
+                  title="Período de gracia por abono vencido"
+                >
+                  <AlertTriangle className="size-3.5 text-red-400" />
+                  En gracia: {suscripcion.diasGraciaRestantes}d
+                </Link>
+              ) : suscripcion.vigencia === "por_vencer" ? (
+                <Link
+                  href={rolUsuario === "cajero" ? "/pos" : "/configuracion"}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-200 transition hover:bg-amber-500/25"
+                  title="Tu suscripción o prueba está por vencer"
+                >
+                  <AlertTriangle className="size-3.5 text-amber-400" />
+                  {suscripcion.diasRestantes <= 0
+                    ? "Vence hoy"
+                    : `Vence en ${suscripcion.diasRestantes}d`}
+                </Link>
+              ) : suscripcion.operativa && suscripcion.estado === "prueba" ? (
                 <Link
                   href={rolUsuario === "cajero" ? "/pos" : "/configuracion"}
                   className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-[11px] font-semibold text-cyan-300 transition hover:bg-cyan-500/20"
@@ -201,14 +217,6 @@ export function AppShell({
                 >
                   <Sparkles className="size-3.5 text-cyan-400" />
                   Prueba gratis: {Math.max(0, suscripcion.diasRestantes)}d
-                </Link>
-              ) : !suscripcion.operativa ? (
-                <Link
-                  href={rolUsuario === "cajero" ? "/pos" : "/configuracion"}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-[11px] font-bold text-red-300 transition hover:bg-red-500/25"
-                >
-                  <AlertTriangle className="size-3.5 text-red-400" />
-                  {suscripcion.estado === "pausada" ? "Suscripción pausada" : "Suscripción vencida"}
                 </Link>
               ) : null
             )}
@@ -270,21 +278,38 @@ export function AppShell({
           </div>
         </header>
 
-        {/* Banner si la suscripción o prueba venció */}
-        {suscripcion && !suscripcion.operativa && !esAdmin && !path.startsWith("/configuracion") && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-500/30 bg-red-500/15 px-4 py-2 text-xs text-red-200">
+        {/* Banner por vencer (<= 3 días) o período de gracia */}
+        {suscripcion && !esAdmin && suscripcion.vigencia === "por_vencer" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs text-amber-100">
+            <span className="flex items-center gap-2 font-medium">
+              <AlertTriangle className="size-4 shrink-0 text-amber-400" />
+              {suscripcion.diasRestantes <= 0
+                ? `Tu ${suscripcion.estado === "prueba" ? "período de prueba" : "suscripción"} vence hoy. Renová para evitar interrupciones.`
+                : `Tu ${suscripcion.estado === "prueba" ? "período de prueba" : "suscripción"} vence en ${suscripcion.diasRestantes} ${suscripcion.diasRestantes === 1 ? "día" : "días"}.`}
+            </span>
+            {rolUsuario !== "cajero" && (
+              <Link
+                href="/configuracion"
+                className="rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-bold text-slate-950 transition hover:bg-amber-400"
+              >
+                Renovar
+              </Link>
+            )}
+          </div>
+        )}
+
+        {suscripcion && !esAdmin && suscripcion.vigencia === "gracia" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-500/40 bg-red-500/20 px-4 py-2 text-xs text-red-100">
             <span className="flex items-center gap-2 font-medium">
               <AlertTriangle className="size-4 shrink-0 text-red-400" />
-              {suscripcion.estado === "pausada"
-                ? "Tu suscripción está pausada. No se pueden abrir turnos ni registrar nuevas ventas."
-                : "Tu período de prueba de 7 días o suscripción ha vencido. Reactivala para seguir vendiendo."}
+              {`Tu abono venció. Tenés ${suscripcion.diasGraciaRestantes} ${suscripcion.diasGraciaRestantes === 1 ? "día" : "días"} de gracia antes de que se suspenda el acceso. Registrá tu pago para evitar cortes.`}
             </span>
             {rolUsuario !== "cajero" && (
               <Link
                 href="/configuracion"
                 className="rounded-lg bg-red-500 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-red-400"
               >
-                Ir a Suscripción
+                Renovar ahora
               </Link>
             )}
           </div>

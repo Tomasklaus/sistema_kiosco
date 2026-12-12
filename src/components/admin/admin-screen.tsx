@@ -141,44 +141,66 @@ function Barras({
 function BadgeSuscripcion({ tenant }: { tenant: AdminTenant }) {
   const dias = tenant.dias_restantes;
 
-  switch (tenant.estado_efectivo) {
-    case "suspendido":
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/20 px-2.5 py-0.5 text-[10px] font-bold text-rose-300">
-          <Ban className="size-3" />
-          Suspendido
-        </span>
-      );
-    case "vencida":
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
-          <XCircle className="size-3" />
-          Vencida ({dias < 0 ? `${Math.abs(dias)}d` : "hoy"})
-        </span>
-      );
-    case "activa":
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
-          <CheckCircle2 className="size-3" />
-          Activa ({dias}d)
-        </span>
-      );
-    case "prueba":
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300">
-          <Sparkles className="size-3" />
-          Prueba ({dias}d)
-        </span>
-      );
-    case "pausada":
-    default:
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
-          <PauseCircle className="size-3" />
-          Pausada
-        </span>
-      );
+  if (tenant.estado_efectivo === "suspendido") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/20 px-2.5 py-0.5 text-[10px] font-bold text-rose-300">
+        <Ban className="size-3" />
+        Suspendido
+      </span>
+    );
   }
+
+  if (tenant.estado_efectivo === "pausada") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
+        <PauseCircle className="size-3" />
+        Pausada
+      </span>
+    );
+  }
+
+  if (tenant.estado_efectivo === "vencida" || tenant.vigencia === "vencido") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
+        <XCircle className="size-3" />
+        Vencida ({dias < 0 ? `${Math.abs(dias)}d` : "hoy"})
+      </span>
+    );
+  }
+
+  if (tenant.vigencia === "gracia") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-orange-500/40 bg-orange-500/20 px-2.5 py-0.5 text-[10px] font-bold text-orange-200">
+        <XCircle className="size-3" />
+        En gracia ({tenant.dias_gracia_restantes}d)
+      </span>
+    );
+  }
+
+  if (tenant.vigencia === "por_vencer") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+        <Calendar className="size-3" />
+        Por vencer ({dias <= 0 ? "hoy" : `${dias}d`})
+      </span>
+    );
+  }
+
+  if (tenant.estado_efectivo === "activa") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+        <CheckCircle2 className="size-3" />
+        Activa ({dias}d)
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300">
+      <Sparkles className="size-3" />
+      Prueba ({dias}d)
+    </span>
+  );
 }
 
 export function AdminScreen({

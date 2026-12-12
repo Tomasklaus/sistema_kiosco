@@ -7,7 +7,9 @@ import {
   calcularEstadoSuscripcion,
   METODOS_PAGO_DEFAULT,
   type EstadoSuscripcion,
+  type EstadoVigencia,
   type MetodosPagoNegocio,
+  type MotivoBloqueoSuscripcion,
 } from "@/lib/suscripcion";
 import type { ActionResult } from "@/types";
 
@@ -26,6 +28,7 @@ export interface NegocioConfig {
 export interface SuscripcionInfo {
   id?: string;
   estado: EstadoSuscripcion;
+  vigencia?: EstadoVigencia;
   proveedor?: "mercadopago" | "paypal" | "manual" | "prueba" | null;
   proveedor_suscripcion_id?: string | null;
   plan: string;
@@ -34,7 +37,9 @@ export interface SuscripcionInfo {
   fecha_inicio?: string | null;
   fecha_fin?: string | null;
   dias_restantes: number;
+  dias_gracia_restantes?: number;
   operativa: boolean;
+  motivo_bloqueo?: MotivoBloqueoSuscripcion;
 }
 
 /** Precio promocional vigente del "Plan Pioneros" (ARS). */
@@ -128,30 +133,41 @@ export async function obtenerConfiguracion() {
           fecha_fin: (sub.fecha_fin as string | null) ?? null,
         }
       : null,
+    {
+      tenantActivo: tenantRaw?.activo !== false,
+      tenantCreatedAt: (tenantRaw?.created_at as string | null) ?? null,
+    },
   );
 
   const suscripcion: SuscripcionInfo = sub
     ? {
         id: String(sub.id),
         estado: calc.estado,
+        vigencia: calc.vigencia,
         proveedor: (sub.proveedor as SuscripcionInfo["proveedor"]) ?? null,
         proveedor_suscripcion_id: (sub.proveedor_suscripcion_id as string | null) ?? null,
         plan: String(sub.plan || "Plan Pioneros Mensual"),
         precio: Number(sub.precio) || PRECIO_PLAN_PIONERO,
         moneda: String(sub.moneda || "ARS"),
         fecha_inicio: (sub.fecha_inicio as string | null) ?? null,
-        fecha_fin: (sub.fecha_fin as string | null) ?? null,
+        fecha_fin: calc.fechaFin,
         dias_restantes: calc.diasRestantes,
+        dias_gracia_restantes: calc.diasGraciaRestantes,
         operativa: calc.operativa,
+        motivo_bloqueo: calc.motivoBloqueo,
       }
     : {
-        estado: "prueba",
+        estado: calc.estado,
+        vigencia: calc.vigencia,
         proveedor: "prueba",
         plan: "Prueba Gratis (7 días)",
         precio: PRECIO_PLAN_PIONERO,
         moneda: "ARS",
-        dias_restantes: 7,
-        operativa: true,
+        fecha_fin: calc.fechaFin,
+        dias_restantes: calc.diasRestantes,
+        dias_gracia_restantes: calc.diasGraciaRestantes,
+        operativa: calc.operativa,
+        motivo_bloqueo: calc.motivoBloqueo,
       };
 
   return {

@@ -2,7 +2,10 @@
 
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { calcularEstadoSuscripcion, type EstadoSuscripcion } from "@/lib/suscripcion";
+import {
+  calcularEstadoSuscripcion,
+  type EstadoSuscripcionCalculado,
+} from "@/lib/suscripcion";
 import type { RolUsuario } from "@/types";
 
 export interface Sesion {
@@ -14,11 +17,7 @@ export interface Sesion {
   negocio: string;
   activo: boolean;
   tenantActivo: boolean;
-  suscripcion: {
-    estado: EstadoSuscripcion;
-    diasRestantes: number;
-    operativa: boolean;
-  };
+  suscripcion: EstadoSuscripcionCalculado;
 }
 
 export interface AlertaStock {
@@ -35,13 +34,17 @@ const cargarSesionCached = cache(async (): Promise<Sesion | null> => {
 
   const { data } = await supabase
     .from("profiles")
-    .select("nombre, rol, activo, tenant_id, tenants(nombre, activo)")
+    .select("nombre, rol, activo, tenant_id, tenants(nombre, activo, created_at)")
     .eq("id", user.id)
     .maybeSingle();
 
   if (!data) return null;
 
-  const tenant = data.tenants as unknown as { nombre: string; activo?: boolean | null } | null;
+  const tenant = data.tenants as unknown as {
+    nombre: string;
+    activo?: boolean | null;
+    created_at?: string | null;
+  } | null;
   const tenantId = (data.tenant_id as string | undefined) ?? "";
 
   let subRow: { estado?: string | null; fecha_fin?: string | null } | null = null;
@@ -69,7 +72,11 @@ const cargarSesionCached = cache(async (): Promise<Sesion | null> => {
     if (subUser) subRow = subUser;
   }
 
-  const calc = calcularEstadoSuscripcion(subRow);
+  const tenantActivo = tenant?.activo !== false;
+  const calc = calcularEstadoSuscripcion(subRow, {
+    tenantActivo,
+    tenantCreatedAt: tenant?.created_at ?? null,
+  });
 
   return {
     id: user.id,
@@ -79,7 +86,7 @@ const cargarSesionCached = cache(async (): Promise<Sesion | null> => {
     rol: data.rol as RolUsuario,
     negocio: tenant?.nombre ?? "Mi negocio",
     activo: data.activo !== false,
-    tenantActivo: tenant?.activo !== false,
+    tenantActivo,
     suscripcion: calc,
   };
 });
