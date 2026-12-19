@@ -177,12 +177,12 @@ export function PosScreen({
 
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // Sincronizar catálogo local (IndexedDB) al cargar online y leer respaldo cuando falla la red
+  // Sincronizar catálogo local (IndexedDB) al cargar online y leer respaldo cuando falla la red o se recarga offline desde el Service Worker
   useEffect(() => {
     if (!effectiveTenantId) return;
     let active = true;
 
-    if (catalogoOnlineOk) {
+    if (catalogoOnlineOk && isOnline) {
       void saveCatalogCache({
         tenant_id: effectiveTenantId,
         productos,
@@ -207,7 +207,7 @@ export function PosScreen({
     return () => {
       active = false;
     };
-  }, [effectiveTenantId, catalogoOnlineOk, productos, combos, categorias, clientes, turnoAbierto]);
+  }, [effectiveTenantId, catalogoOnlineOk, isOnline, productos, combos, categorias, clientes, turnoAbierto]);
 
   // Al recuperar internet luego de iniciar con caché local, refrescar catálogo desde el servidor
   const prevOnlineRef = useRef(isOnline);
@@ -239,36 +239,37 @@ export function PosScreen({
     };
   }, [isOnline, catalogoOnlineOk, effectiveTenantId, router]);
 
-  const usandoCacheLocal = !catalogoRemoto && !catalogoOnlineOk && Boolean(catalogoCache);
+  const preferirCache = !catalogoRemoto && (!catalogoOnlineOk || !isOnline) && Boolean(catalogoCache);
+  const usandoCacheLocal = preferirCache;
   const baseProductos = useMemo(
     () =>
       catalogoRemoto?.productos ??
-      (catalogoOnlineOk ? productos : catalogoCache?.productos ?? productos),
-    [catalogoRemoto, catalogoOnlineOk, productos, catalogoCache],
+      (preferirCache ? catalogoCache?.productos ?? productos : productos),
+    [catalogoRemoto, preferirCache, productos, catalogoCache],
   );
   const baseCombos = useMemo(
     () =>
       catalogoRemoto?.combos ??
-      (catalogoOnlineOk ? combos : catalogoCache?.combos ?? combos),
-    [catalogoRemoto, catalogoOnlineOk, combos, catalogoCache],
+      (preferirCache ? catalogoCache?.combos ?? combos : combos),
+    [catalogoRemoto, preferirCache, combos, catalogoCache],
   );
   const categoriasActivas = useMemo(
     () =>
       catalogoRemoto?.categorias ??
-      (catalogoOnlineOk ? categorias : catalogoCache?.categorias ?? categorias),
-    [catalogoRemoto, catalogoOnlineOk, categorias, catalogoCache],
+      (preferirCache ? catalogoCache?.categorias ?? categorias : categorias),
+    [catalogoRemoto, preferirCache, categorias, catalogoCache],
   );
   const clientesActivos = useMemo(
     () =>
       catalogoRemoto?.clientes ??
-      (catalogoOnlineOk ? clientes : catalogoCache?.clientes ?? clientes),
-    [catalogoRemoto, catalogoOnlineOk, clientes, catalogoCache],
+      (preferirCache ? catalogoCache?.clientes ?? clientes : clientes),
+    [catalogoRemoto, preferirCache, clientes, catalogoCache],
   );
   const turnoAbiertoEfectivo = catalogoRemoto
     ? catalogoRemoto.turnoAbierto
-    : catalogoOnlineOk
-      ? turnoAbierto
-      : (catalogoCache?.turno_abierto ?? turnoAbierto);
+    : preferirCache
+      ? (catalogoCache?.turno_abierto ?? turnoAbierto)
+      : turnoAbierto;
 
   // Descuento optimista en UI para los ítems aún pendientes en la cola offline
   const productosActivos = useMemo(() => {

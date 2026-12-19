@@ -25,6 +25,7 @@ import { logout } from "@/actions/auth";
 import type { EstadoSuscripcionCalculado } from "@/lib/suscripcion";
 import { ConnectionStatusPill } from "@/components/offline/connection-status-pill";
 import { OfflineSyncProvider } from "@/components/offline/offline-sync-provider";
+import { usePwa } from "@/components/pwa/pwa-provider";
 import { MODULOS_POR_ROL, ROL_LABEL } from "@/lib/permisos";
 import { cn } from "@/lib/utils";
 import type { RolUsuario } from "@/types";
@@ -72,6 +73,7 @@ export function AppShell({
   suscripcion?: EstadoSuscripcionCalculado;
 }) {
   const path = usePathname();
+  const { clearOfflinePagesCache } = usePwa();
 
   // Filtrar enlaces visibles según el rango (cajero: ventas, inventario, caja, clientes)
   const linksVisibles = todosLosLinks.filter((l) =>
@@ -155,7 +157,7 @@ export function AppShell({
             </span>
           </div>
 
-          <form action={logout}>
+          <form action={logout} onSubmit={() => clearOfflinePagesCache()}>
             <button className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-slate-400 transition hover:bg-red-500/10 hover:text-red-400">
               <LogOut className="size-3.5 shrink-0" /> Cerrar sesión
             </button>
@@ -267,7 +269,7 @@ export function AppShell({
                     </>
                   )}
 
-                  <form action={logout}>
+                  <form action={logout} onSubmit={() => clearOfflinePagesCache()}>
                     <button className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/10 transition">
                       <LogOut className="size-4" /> Salir
                     </button>

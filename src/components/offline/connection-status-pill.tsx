@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CloudUpload,
+  Download,
   RefreshCw,
   Trash2,
   Wifi,
   WifiOff,
 } from "lucide-react";
 import { useOfflineSync } from "@/components/offline/offline-sync-provider";
+import { usePwa } from "@/components/pwa/pwa-provider";
 import { cn, formatARS } from "@/lib/utils";
 import type { MetodoPago } from "@/types";
 
@@ -43,6 +45,7 @@ export function ConnectionStatusPill() {
     syncNow,
     discardPendingSale,
   } = useOfflineSync();
+  const { updateAvailable, applyingUpdate, applyUpdate } = usePwa();
 
   const [open, setOpen] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
@@ -92,7 +95,25 @@ export function ConnectionStatusPill() {
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative flex items-center gap-1.5 sm:gap-2">
+      {updateAvailable && (
+        <button
+          type="button"
+          disabled={applyingUpdate}
+          onClick={() => applyUpdate()}
+          title="Hay una nueva versión de Mi Kiosko Stock lista para aplicar"
+          className="inline-flex min-h-[36px] sm:min-h-[38px] items-center gap-1.5 rounded-full border border-sky-400/45 bg-sky-500/20 px-2.5 sm:px-3 py-1 text-[11px] font-bold text-sky-200 transition hover:bg-sky-500/30 disabled:opacity-60"
+        >
+          <Download className={cn("size-3.5 shrink-0", applyingUpdate && "animate-pulse")} />
+          <span className="hidden md:inline whitespace-nowrap">
+            {applyingUpdate ? "Actualizando..." : "Nueva versión · Actualizar"}
+          </span>
+          <span className="md:hidden whitespace-nowrap">
+            {applyingUpdate ? "..." : "Actualizar"}
+          </span>
+        </button>
+      )}
+
       <button
         type="button"
         onClick={() => {
@@ -160,6 +181,25 @@ export function ConnectionStatusPill() {
               Sincronizar ahora
             </button>
           </div>
+
+          {updateAvailable && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 p-2.5 text-[11px]">
+              <div className="text-sky-100">
+                <p className="font-bold">Nueva versión disponible</p>
+                <p className="text-[10px] text-sky-200/80">
+                  Las ventas pendientes en cola se conservan.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={applyingUpdate}
+                onClick={() => applyUpdate()}
+                className="shrink-0 rounded-lg bg-sky-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-sky-400 disabled:opacity-60"
+              >
+                {applyingUpdate ? "Aplicando..." : "Actualizar ahora"}
+              </button>
+            </div>
+          )}
 
           {pendingCount > 0 && (
             <div className="scroll-thin max-h-60 space-y-2 overflow-y-auto pr-0.5 border-t border-white/10 pt-2.5">
