@@ -1,14 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Banknote, Camera, Clock, Link2, Loader2, Save, Smartphone, Smile, Sparkles, Trash2, Truck, X } from "lucide-react";
+import { AlertTriangle, Banknote, Camera, Clock, Info, Link2, Loader2, Save, Smartphone, Smile, Sparkles, Trash2, Truck, X } from "lucide-react";
 import { toast } from "sonner";
 import { actualizarProducto, crearProducto, eliminarProducto, registrarCompraMercaderia } from "@/actions/productos";
 import { crearCategoria } from "@/actions/categorias";
 import { CameraScanner } from "@/components/barcode/camera-scanner";
 import { EmojiPicker } from "@/components/inventario/emoji-picker";
 import { generarCodigoInterno, normalizarCodigo } from "@/lib/barcode";
-import { ESTADOS_PAGO_COMPRA, METODOS_EGRESO, MOTIVOS_STOCK, type MetodoEgreso } from "@/lib/bitacora";
+import {
+  ESTADOS_PAGO_COMPRA,
+  METODOS_EGRESO,
+  MOTIVOS_STOCK,
+  esMotivoCompraProveedor,
+  type MetodoEgreso,
+} from "@/lib/bitacora";
 import {
   EMOJI_FALLBACK, EMOJI_POR_CATEGORIA, normalizarNombreCategoria, normalizarUnidadVenta, redondearDinero, redondearStock,
 } from "@/lib/producto-ui";
@@ -86,14 +92,17 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
 
   const stockCambio = editando ? redondearStock(parseNumeroPositivo(form.stock) - Number(producto?.stock ?? 0)) : 0;
   const stockAumenta = stockCambio > 0;
-  const afectaCaja = stockAumenta ? estadoPagoCompra !== "pendiente" : conEgreso;
-  const totalCompraCalculado = stockAumenta
+  const esCompraStock = stockAumenta && esMotivoCompraProveedor(motivo);
+  const afectaCaja = stockAumenta
+    ? esCompraStock && estadoPagoCompra !== "pendiente"
+    : conEgreso;
+  const totalCompraCalculado = esCompraStock
     ? redondearDinero(stockCambio * parseNumeroPositivo(form.costo))
     : 0;
   const totalCompraFinal =
     totalCompraManual !== null ? parseNumeroPositivo(totalCompraManual) : totalCompraCalculado;
   const requiereCajaCompra =
-    editando && stockAumenta && (estadoPagoCompra === "efectivo" || estadoPagoCompra === "transferencia");
+    editando && esCompraStock && (estadoPagoCompra === "efectivo" || estadoPagoCompra === "transferencia");
   const sinCajaParaCompra = requiereCajaCompra && !turnoAbierto;
   // Producto pesable: el precio es por kg y el stock está en kg (3 decimales).
   const pesable = form.unidad === "kg";
@@ -180,10 +189,10 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
         unidad_venta: form.unidad,
       };
 
-      // Si está editando y aumentó el stock (ingreso de mercadería / compra a proveedor),
+      // Si está editando y aumentó el stock por compra a proveedor,
       // usamos `registrarCompraMercaderia` para que sume el stock y, si corresponde,
       // descuente automáticamente el egreso en la caja activa vinculado por compra_id.
-      if (editando && stockAumenta) {
+      if (editando && esCompraStock) {
         const { stock: _stockNuevo, ...datosSinStock } = datos;
         void _stockNuevo;
         const rCampos = await actualizarProducto(producto!.id, datosSinStock);
@@ -226,7 +235,7 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
         ? await actualizarProducto(producto!.id, datos, {
             motivo: motivo || undefined,
             detalle: detalleStock.trim() || undefined,
-            referencia: referenciaStock.trim() || undefined,
+            referencia: stockAumenta && !esCompraStock ? undefined : referenciaStock.trim() || undefined,
             afecta_caja: afectaCaja,
             // Los pagos por transferencia / MP no descuentan el efectivo de la caja.
             metodo_pago: metodoPago,
@@ -383,7 +392,7 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
                     : `Egreso de −${formatCantidad(Math.abs(stockCambio))} ${sufijoStock}`} de stock · queda vinculado en la bitácora
                 </p>
 
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className={cn("grid gap-2", stockAumenta && !esCompraStock ? "sm:grid-cols-1" : "sm:grid-cols-2")}>
                   <label className="text-[11px] font-medium text-slate-400">
                     Motivo
                     <select value={motivo} onChange={(e) => setMotivo(e.target.value)} className={cn(inputCls, "mt-1")}>
@@ -393,14 +402,16 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
                       ))}
                     </select>
                   </label>
-                  <label className="text-[11px] font-medium text-slate-400">
-                    Nº de comprobante (opcional)
-                    <input value={referenciaStock} onChange={(e) => setReferenciaStock(e.target.value)}
-                      placeholder="Ej. factura A-0001-123" className={cn(inputCls, "mt-1")} />
-                  </label>
+                  {(!stockAumenta || esCompraStock) && (
+                    <label className="text-[11px] font-medium text-slate-400">
+                      Nº de comprobante (opcional)
+                      <input value={referenciaStock} onChange={(e) => setReferenciaStock(e.target.value)}
+                        placeholder="Ej. factura A-0001-123" className={cn(inputCls, "mt-1")} />
+                    </label>
+                  )}
                 </div>
 
-                {stockAumenta ? (
+                {esCompraStock ? (
                   <>
                     <div className="grid gap-2 sm:grid-cols-2">
                       <label className="text-[11px] font-medium text-slate-400">
@@ -480,6 +491,21 @@ export function ProductoFormModal({ producto, categorias, codigoInicial, ocultar
                       )}
                     </div>
 
+                    <input
+                      value={detalleStock}
+                      onChange={(e) => setDetalleStock(e.target.value)}
+                      placeholder="Observaciones adicionales (opcional)…"
+                      className={cn(inputCls, "w-full")}
+                    />
+                  </>
+                ) : stockAumenta ? (
+                  <>
+                    <div className="flex items-start gap-2 rounded-lg border border-sky-400/25 bg-sky-500/10 px-2.5 py-2 text-[11px] text-sky-200">
+                      <Info className="mt-0.5 size-3.5 shrink-0 text-sky-300" />
+                      <span>
+                        Solo suma stock en góndola. No descuenta dinero de la caja ni registra deuda.
+                      </span>
+                    </div>
                     <input
                       value={detalleStock}
                       onChange={(e) => setDetalleStock(e.target.value)}

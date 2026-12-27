@@ -7,6 +7,7 @@ import {
   Banknote,
   Camera,
   Clock,
+  Info,
   Loader2,
   PackagePlus,
   Plus,
@@ -17,11 +18,16 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { registrarCompraMercaderia } from "@/actions/productos";
+import { registrarCompraMercaderia, registrarIngresoStockSinDinero } from "@/actions/productos";
 import { CameraScanner } from "@/components/barcode/camera-scanner";
 import { useBarcodeScanner } from "@/hooks/use-barcode-scanner";
 import { beepError, beepOk, buscarPorCodigo, normalizarCodigo } from "@/lib/barcode";
-import { ESTADOS_PAGO_COMPRA, MOTIVOS_STOCK } from "@/lib/bitacora";
+import {
+  ESTADOS_PAGO_COMPRA,
+  MOTIVOS_INGRESO_MODAL,
+  esMotivoCompraProveedor,
+  etiquetaMotivoIngresoModal,
+} from "@/lib/bitacora";
 import { esPesable, redondearDinero, redondearStock } from "@/lib/producto-ui";
 import {
   cn,
@@ -144,11 +150,53 @@ export function IngresoMercaderiaModal({
     );
   }, [lineas]);
 
+  const esCompra = esMotivoCompraProveedor(motivo);
+  const mostrarCostos = esCompra && !ocultarCostos;
+
   const totalFinal =
     totalManual !== null ? parseNumeroPositivo(totalManual) : totalCalculado;
 
-  const requiereCaja = estadoPago === "efectivo" || estadoPago === "transferencia";
+  const resumenCantidades = useMemo(() => {
+    let unidades = 0;
+    let kilos = 0;
+    for (const l of lineas) {
+      const cant = parseNumeroPositivo(l.cantidad);
+      if (esPesable(l.producto)) kilos += cant;
+      else unidades += cant;
+    }
+    const partes: string[] = [];
+    const u = redondearStock(unidades);
+    const k = redondearStock(kilos);
+    if (u > 0) partes.push(`+${formatCantidad(u)} ${u === 1 ? "unidad" : "unidades"}`);
+    if (k > 0) partes.push(`+${formatCantidad(k)} kg`);
+    return partes.length ? partes.join(" · ") : "+0 unidades";
+  }, [lineas]);
+
+  const requiereCaja = esCompra && (estadoPago === "efectivo" || estadoPago === "transferencia");
   const sinCajaAbierta = requiereCaja && !turnoAbierto;
+
+  const textoBotonPrincipal = useMemo(() => {
+    if (guardando) return "Registrando...";
+    if (esCompra) {
+      return estadoPago === "efectivo"
+        ? `Ingresar (${formatARS(totalFinal)} Efvo.)`
+        : estadoPago === "transferencia"
+          ? `Ingresar (${formatARS(totalFinal)} MP/Transf.)`
+          : "Ingresar stock (Pendiente)";
+    }
+    switch (motivo) {
+      case "reposicion":
+        return "Confirmar reposición";
+      case "ajuste_inventario":
+        return "Confirmar ajuste";
+      case "devolucion_cliente":
+        return "Confirmar devolución";
+      case "carga_inicial":
+        return "Confirmar carga inicial";
+      default:
+        return "Confirmar ingreso de stock";
+    }
+  }, [guardando, esCompra, estadoPago, totalFinal, motivo]);
 
   const actualizarLinea = (id: string, parcial: Partial<Pick<LineaCompra, "cantidad" | "costoUnitario">>) => {
     setLineas((prev) =>
@@ -199,6 +247,33 @@ export function IngresoMercaderiaModal({
     guardandoRef.current = true;
     setGuardando(true);
     try {
+      if (!esCompra) {
+        const res = await registrarIngresoStockSinDinero({
+          items: itemsPayload.map((i) => ({
+            producto_id: i.producto_id,
+            cantidad: i.cantidad,
+          })),
+          motivo,
+          detalle: detalle.trim() || null,
+          operacion_id: operacionId,
+        });
+
+        if (!res.ok) {
+          toast.error(res.error ?? "No se pudo registrar el ingreso de stock");
+          return;
+        }
+
+        const msgExito =
+          motivo === "reposicion"
+            ? `Reposición confirmada (${resumenCantidades}) · sin movimiento de caja`
+            : `Stock actualizado (${resumenCantidades}) · sin movimiento de caja`;
+
+        toast.success(msgExito);
+        onSaved?.();
+        onClose();
+        return;
+      }
+
       const res = await registrarCompraMercaderia({
         items: itemsPayload.map((i) => ({
           producto_id: i.producto_id,
@@ -256,7 +331,9 @@ export function IngresoMercaderiaModal({
                   Ingreso de Mercadería / Compra a Proveedor
                 </h2>
                 <p className="text-[11px] text-slate-400 truncate">
-                  Sumá stock y descontá el pago automáticamente de la caja en un solo paso
+                  {esCompra
+                    ? "Sumá stock y descontá el pago automáticamente de la caja en un solo paso"
+                    : "Sumá stock en góndola sin descontar dinero de la caja ni registrar deuda"}
                 </p>
               </div>
             </div>
@@ -271,45 +348,72 @@ export function IngresoMercaderiaModal({
 
           {/* Cuerpo scrollable */}
           <div className="scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-            {/* Datos del proveedor y comprobante */}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label className="text-[11px] font-medium text-slate-400 sm:col-span-1">
-                <span className="flex items-center gap-1 text-slate-300">
-                  <Truck className="size-3.5 text-emerald-400" /> Proveedor (opcional)
-                </span>
-                <input
-                  value={proveedor}
-                  onChange={(e) => setProveedor(e.target.value)}
-                  placeholder="Ej: Preventista Coca-Cola"
-                  className={cn(inputCls, "mt-1")}
-                />
-              </label>
+            {/* Motivo del ingreso (y proveedor / comprobante solo para compras) */}
+            {esCompra ? (
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="text-[11px] font-medium text-slate-400 sm:col-span-1">
+                  <span className="flex items-center gap-1 text-slate-300">
+                    <Truck className="size-3.5 text-emerald-400" /> Proveedor (opcional)
+                  </span>
+                  <input
+                    value={proveedor}
+                    onChange={(e) => setProveedor(e.target.value)}
+                    placeholder="Ej: Preventista Coca-Cola"
+                    className={cn(inputCls, "mt-1")}
+                  />
+                </label>
 
-              <label className="text-[11px] font-medium text-slate-400 sm:col-span-1">
-                Motivo del ingreso
-                <select
-                  value={motivo}
-                  onChange={(e) => setMotivo(e.target.value)}
-                  className={cn(inputCls, "mt-1")}
-                >
-                  {MOTIVOS_STOCK.filter((m) => m.ingreso).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <label className="text-[11px] font-medium text-slate-400 sm:col-span-1">
+                  Motivo del ingreso
+                  <select
+                    value={motivo}
+                    onChange={(e) => setMotivo(e.target.value)}
+                    className={cn(inputCls, "mt-1")}
+                  >
+                    {MOTIVOS_INGRESO_MODAL.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {etiquetaMotivoIngresoModal(m)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              <label className="text-[11px] font-medium text-slate-400 sm:col-span-1">
-                Nº comprobante / remito (opcional)
-                <input
-                  value={referencia}
-                  onChange={(e) => setReferencia(e.target.value)}
-                  placeholder="Ej: Remito 0001-4821"
-                  className={cn(inputCls, "mt-1")}
-                />
-              </label>
-            </div>
+                <label className="text-[11px] font-medium text-slate-400 sm:col-span-1">
+                  Nº comprobante / remito (opcional)
+                  <input
+                    value={referencia}
+                    onChange={(e) => setReferencia(e.target.value)}
+                    placeholder="Ej: Remito 0001-4821"
+                    className={cn(inputCls, "mt-1")}
+                  />
+                </label>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <label className="block text-[11px] font-medium text-slate-400">
+                  Motivo del ingreso
+                  <select
+                    value={motivo}
+                    onChange={(e) => setMotivo(e.target.value)}
+                    className={cn(inputCls, "mt-1")}
+                  >
+                    {MOTIVOS_INGRESO_MODAL.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {etiquetaMotivoIngresoModal(m)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex items-start gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3 py-2.5 text-xs text-sky-200">
+                  <Info className="mt-0.5 size-4 shrink-0 text-sky-300" />
+                  <p className="leading-snug">
+                    {motivo === "reposicion"
+                      ? "Solo suma stock en góndola. No descuenta dinero de la caja ni registra deuda."
+                      : "Solo actualiza el stock y deja registro en el historial. No descuenta dinero de la caja ni registra deuda."}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Buscador / escáner de productos */}
             <div className="space-y-2">
@@ -368,7 +472,9 @@ export function IngresoMercaderiaModal({
               {/* Líneas cargadas: tarjetas en móvil, tabla en escritorio */}
               {!lineas.length ? (
                 <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] py-6 text-center text-xs text-slate-400">
-                  Escaneá o buscá los productos que trajo el proveedor para sumarlos al pedido.
+                  {esCompra
+                    ? "Escaneá o buscá los productos que trajo el proveedor para sumarlos al pedido."
+                    : "Escaneá o buscá los productos para sumar al stock en góndola."}
                 </div>
               ) : (
                 <>
@@ -404,7 +510,7 @@ export function IngresoMercaderiaModal({
                             </button>
                           </div>
 
-                          <div className={cn("grid gap-2", ocultarCostos ? "grid-cols-1" : "grid-cols-2")}>
+                          <div className={cn("grid gap-2", mostrarCostos ? "grid-cols-2" : "grid-cols-1")}>
                             <label className="text-[11px] font-medium text-slate-400">
                               Cantidad (+) {pesable ? "(kg)" : "(u.)"}
                               <input
@@ -421,7 +527,7 @@ export function IngresoMercaderiaModal({
                                 className="mt-1 min-h-[44px] w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-center text-base font-bold text-emerald-300 outline-none focus:border-emerald-400"
                               />
                             </label>
-                            {!ocultarCostos && (
+                            {mostrarCostos && (
                               <label className="text-[11px] font-medium text-slate-400">
                                 Costo unit. ($)
                                 <input
@@ -439,7 +545,7 @@ export function IngresoMercaderiaModal({
                             )}
                           </div>
 
-                          {!ocultarCostos && (
+                          {mostrarCostos && (
                             <div className="flex items-center justify-between border-t border-white/5 pt-1.5 text-xs">
                               <span className="text-slate-400">Subtotal línea</span>
                               <b className="font-mono text-slate-100">{formatARS(sub)}</b>
@@ -457,10 +563,10 @@ export function IngresoMercaderiaModal({
                         <tr>
                           <th className="px-3 py-2">Producto</th>
                           <th className="px-2 py-2 text-center w-28">Cantidad (+)</th>
-                          {!ocultarCostos && (
+                          {mostrarCostos && (
                             <th className="px-2 py-2 text-center w-32">Costo unit. ($)</th>
                           )}
-                          {!ocultarCostos && (
+                          {mostrarCostos && (
                             <th className="px-3 py-2 text-right w-28">Subtotal</th>
                           )}
                           <th className="px-2 py-2 w-8"></th>
@@ -501,7 +607,7 @@ export function IngresoMercaderiaModal({
                                   className="w-full rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-center text-xs font-bold text-emerald-300 outline-none focus:border-emerald-400"
                                 />
                               </td>
-                              {!ocultarCostos && (
+                              {mostrarCostos && (
                                 <td className="px-2 py-2">
                                   <input
                                     value={l.costoUnitario}
@@ -516,7 +622,7 @@ export function IngresoMercaderiaModal({
                                   />
                                 </td>
                               )}
-                              {!ocultarCostos && (
+                              {mostrarCostos && (
                                 <td className="px-3 py-2 text-right font-mono font-semibold text-slate-200">
                                   {formatARS(sub)}
                                 </td>
@@ -541,126 +647,142 @@ export function IngresoMercaderiaModal({
               )}
             </div>
 
-            {/* Estado / Medio de pago del pedido (3 opciones) */}
-            <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Estado / Medio de pago del pedido
-              </p>
-              <div className="grid gap-2 sm:grid-cols-3">
-                {ESTADOS_PAGO_COMPRA.map((op) => {
-                  const activo = estadoPago === op.id;
-                  const Icon =
-                    op.id === "efectivo"
-                      ? Banknote
-                      : op.id === "transferencia"
-                        ? Smartphone
-                        : Clock;
-                  return (
-                    <button
-                      key={op.id}
-                      type="button"
-                      aria-pressed={activo}
-                      onClick={() => setEstadoPago(op.id)}
-                      className={cn(
-                        "flex min-h-[44px] flex-col justify-between rounded-xl border p-2.5 text-left transition",
-                        activo
-                          ? op.id === "efectivo"
-                            ? "border-emerald-400 bg-emerald-500/15 text-emerald-200"
-                            : op.id === "transferencia"
-                              ? "border-sky-400 bg-sky-500/15 text-sky-200"
-                              : "border-amber-400 bg-amber-500/15 text-amber-200"
-                          : "border-white/10 bg-black/20 text-slate-300 hover:bg-white/5",
-                      )}
-                    >
-                      <span className="flex items-center gap-1.5 text-xs font-bold">
-                        <Icon className="size-3.5 shrink-0" />
-                        {op.label}
-                      </span>
-                      <span className="mt-1 block text-[10px] leading-snug opacity-80">
-                        {op.detalle}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Aviso claro si se elige descontar de caja y no hay caja abierta */}
-              {sinCajaAbierta && (
-                <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200">
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
-                  <div className="space-y-1">
-                    <p className="font-bold text-white">
-                      No hay una caja abierta en este momento
-                    </p>
-                    <p className="text-[11px] opacity-90">
-                      Para descontar el pago en{" "}
-                      <b>
-                        {estadoPago === "efectivo"
-                          ? "Efectivo"
-                          : "Transferencia / Mercado Pago"}
-                      </b>{" "}
-                      primero tenés que abrir tu turno de caja, o bien elegir{" "}
-                      <b>Pendiente / Cuenta corriente</b> para sumar el stock sin tocar la caja.
-                    </p>
-                    <Link
-                      href="/caja"
-                      className="inline-block font-semibold text-emerald-300 underline hover:text-emerald-200"
-                    >
-                      Ir a abrir turno de Caja →
-                    </Link>
-                  </div>
+            {/* Pago y total solo aplican a Compra a proveedor */}
+            {esCompra ? (
+              <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Estado / Medio de pago del pedido
+                </p>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {ESTADOS_PAGO_COMPRA.map((op) => {
+                    const activo = estadoPago === op.id;
+                    const Icon =
+                      op.id === "efectivo"
+                        ? Banknote
+                        : op.id === "transferencia"
+                          ? Smartphone
+                          : Clock;
+                    return (
+                      <button
+                        key={op.id}
+                        type="button"
+                        aria-pressed={activo}
+                        onClick={() => setEstadoPago(op.id)}
+                        className={cn(
+                          "flex min-h-[44px] flex-col justify-between rounded-xl border p-2.5 text-left transition",
+                          activo
+                            ? op.id === "efectivo"
+                              ? "border-emerald-400 bg-emerald-500/15 text-emerald-200"
+                              : op.id === "transferencia"
+                                ? "border-sky-400 bg-sky-500/15 text-sky-200"
+                                : "border-amber-400 bg-amber-500/15 text-amber-200"
+                            : "border-white/10 bg-black/20 text-slate-300 hover:bg-white/5",
+                        )}
+                      >
+                        <span className="flex items-center gap-1.5 text-xs font-bold">
+                          <Icon className="size-3.5 shrink-0" />
+                          {op.label}
+                        </span>
+                        <span className="mt-1 block text-[10px] leading-snug opacity-80">
+                          {op.detalle}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
 
-              {/* Monto total a descontar y observación */}
-              <div className="grid gap-3 pt-1 sm:grid-cols-2">
-                <label className="text-[11px] font-medium text-slate-400">
-                  {requiereCaja
-                    ? `Total a descontar de ${estadoPago === "efectivo" ? "Caja (Efectivo)" : "Saldo Digital (MP/Transf.)"} ($)`
-                    : "Total estimado del pedido ($)"}
-                  <input
-                    value={totalManual !== null ? totalManual : String(totalCalculado || "")}
-                    inputMode="decimal"
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/[^\d.,]/g, "");
-                      setTotalManual(val);
-                    }}
-                    placeholder="0"
-                    className={cn(
-                      inputCls,
-                      "mt-1 font-bold",
-                      requiereCaja ? "border-emerald-400/40 text-emerald-300" : "",
+                {/* Aviso claro si se elige descontar de caja y no hay caja abierta */}
+                {sinCajaAbierta && (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-400" />
+                    <div className="space-y-1">
+                      <p className="font-bold text-white">
+                        No hay una caja abierta en este momento
+                      </p>
+                      <p className="text-[11px] opacity-90">
+                        Para descontar el pago en{" "}
+                        <b>
+                          {estadoPago === "efectivo"
+                            ? "Efectivo"
+                            : "Transferencia / Mercado Pago"}
+                        </b>{" "}
+                        primero tenés que abrir tu turno de caja, o bien elegir{" "}
+                        <b>Pendiente / Cuenta corriente</b> para sumar el stock sin tocar la caja.
+                      </p>
+                      <Link
+                        href="/caja"
+                        className="inline-block font-semibold text-emerald-300 underline hover:text-emerald-200"
+                      >
+                        Ir a abrir turno de Caja →
+                      </Link>
+                    </div>
+                  </div>
+                )}
+
+                {/* Monto total a descontar y observación */}
+                <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                  <label className="text-[11px] font-medium text-slate-400">
+                    {requiereCaja
+                      ? `Total a descontar de ${estadoPago === "efectivo" ? "Caja (Efectivo)" : "Saldo Digital (MP/Transf.)"} ($)`
+                      : "Total estimado del pedido ($)"}
+                    <input
+                      value={totalManual !== null ? totalManual : String(totalCalculado || "")}
+                      inputMode="decimal"
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^\d.,]/g, "");
+                        setTotalManual(val);
+                      }}
+                      placeholder="0"
+                      className={cn(
+                        inputCls,
+                        "mt-1 font-bold",
+                        requiereCaja ? "border-emerald-400/40 text-emerald-300" : "",
+                      )}
+                    />
+                    {totalManual !== null && parseNumero(totalManual) !== totalCalculado && (
+                      <button
+                        type="button"
+                        onClick={() => setTotalManual(null)}
+                        className="mt-1 text-[10px] text-sky-300 hover:underline"
+                      >
+                        Restaurar suma calculada ({formatARS(totalCalculado)})
+                      </button>
                     )}
-                  />
-                  {totalManual !== null && parseNumero(totalManual) !== totalCalculado && (
-                    <button
-                      type="button"
-                      onClick={() => setTotalManual(null)}
-                      className="mt-1 text-[10px] text-sky-300 hover:underline"
-                    >
-                      Restaurar suma calculada ({formatARS(totalCalculado)})
-                    </button>
-                  )}
-                </label>
+                  </label>
 
-                <label className="text-[11px] font-medium text-slate-400">
-                  Observaciones / Detalle (opcional)
-                  <input
-                    value={detalle}
-                    onChange={(e) => setDetalle(e.target.value)}
-                    placeholder="Ej: Pack gaseosas + aguas"
-                    className={cn(inputCls, "mt-1")}
-                  />
-                </label>
+                  <label className="text-[11px] font-medium text-slate-400">
+                    Observaciones / Detalle (opcional)
+                    <input
+                      value={detalle}
+                      onChange={(e) => setDetalle(e.target.value)}
+                      placeholder="Ej: Pack gaseosas + aguas"
+                      className={cn(inputCls, "mt-1")}
+                    />
+                  </label>
+                </div>
               </div>
-            </div>
+            ) : (
+              <label className="block text-[11px] font-medium text-slate-400">
+                Observaciones / Detalle (opcional)
+                <input
+                  value={detalle}
+                  onChange={(e) => setDetalle(e.target.value)}
+                  placeholder={
+                    motivo === "reposicion"
+                      ? "Ej: Reposición desde depósito"
+                      : "Ej: Conteo físico de inventario"
+                  }
+                  className={cn(inputCls, "mt-1")}
+                />
+              </label>
+            )}
           </div>
 
           {/* Pie de acciones */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-white/10 bg-[#11182c]/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
             <div className="text-xs text-slate-400">
               {lineas.length} producto{lineas.length === 1 ? "" : "s"} ·{" "}
-              <b className="text-white">{formatARS(totalFinal)}</b>
+              <b className="text-white">{esCompra ? formatARS(totalFinal) : resumenCantidades}</b>
             </div>
             <div className="flex w-full sm:w-auto items-center gap-2">
               <button
@@ -678,13 +800,7 @@ export function IngresoMercaderiaModal({
                 className="flex min-h-[44px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs sm:text-sm font-bold text-slate-950 hover:brightness-110 disabled:opacity-50"
               >
                 {guardando ? <Loader2 className="size-4 animate-spin" /> : <PackagePlus className="size-4" />}
-                {guardando
-                  ? "Registrando..."
-                  : estadoPago === "efectivo"
-                    ? `Ingresar (${formatARS(totalFinal)} Efvo.)`
-                    : estadoPago === "transferencia"
-                      ? `Ingresar (${formatARS(totalFinal)} MP/Transf.)`
-                      : "Ingresar stock (Pendiente)"}
+                {textoBotonPrincipal}
               </button>
             </div>
           </div>

@@ -39,19 +39,83 @@ export const ETIQUETA_MOV: Record<TipoMovCaja, string> = {
 
 export const esIngresoCaja = (tipo: TipoMovCaja) => tipo.startsWith("ingreso");
 
-/** Motivos de stock, con su etiqueta y si cuentan como ingreso de mercadería. */
+/** Motivos de stock, con su etiqueta, si cuentan como ingreso y si mueven dinero. */
 export const MOTIVOS_STOCK = [
-  { id: "compra_proveedor", label: "Compra a proveedor", ingreso: true },
-  { id: "reposicion", label: "Reposición de stock", ingreso: true },
-  { id: "devolucion_cliente", label: "Devolución de un cliente", ingreso: true },
-  { id: "carga_inicial", label: "Carga inicial", ingreso: true },
-  { id: "ajuste_inventario", label: "Ajuste por inventario", ingreso: false },
-  { id: "merma_rotura", label: "Merma / rotura / vencido", ingreso: false },
-  { id: "consumo_interno", label: "Uso interno del negocio", ingreso: false },
-  { id: "error_carga", label: "Corrección de un error de carga", ingreso: false },
+  {
+    id: "compra_proveedor",
+    label: "Compra a proveedor",
+    ingreso: true,
+    conDinero: true,
+    enIngresoModal: true,
+  },
+  {
+    id: "reposicion",
+    label: "Reposición de stock",
+    labelIngreso: "Reposición de stock (ya comprado / en depósito)",
+    ingreso: true,
+    conDinero: false,
+    enIngresoModal: true,
+  },
+  {
+    id: "ajuste_inventario",
+    label: "Ajuste por inventario",
+    ingreso: false,
+    conDinero: false,
+    enIngresoModal: true,
+  },
+  {
+    id: "devolucion_cliente",
+    label: "Devolución de un cliente",
+    ingreso: true,
+    conDinero: false,
+    enIngresoModal: true,
+  },
+  {
+    id: "carga_inicial",
+    label: "Carga inicial",
+    ingreso: true,
+    conDinero: false,
+    enIngresoModal: true,
+  },
+  {
+    id: "merma_rotura",
+    label: "Merma / rotura / vencido",
+    ingreso: false,
+    conDinero: false,
+    enIngresoModal: false,
+  },
+  {
+    id: "consumo_interno",
+    label: "Uso interno del negocio",
+    ingreso: false,
+    conDinero: false,
+    enIngresoModal: false,
+  },
+  {
+    id: "error_carga",
+    label: "Corrección de un error de carga",
+    ingreso: false,
+    conDinero: false,
+    enIngresoModal: false,
+  },
 ] as const;
 
 export type MotivoStock = (typeof MOTIVOS_STOCK)[number]["id"];
+
+/** Motivos disponibles en el selector del modal de Ingreso de Mercadería. */
+export const MOTIVOS_INGRESO_MODAL = MOTIVOS_STOCK.filter((m) => m.enIngresoModal);
+
+/** Indica si el motivo corresponde a una compra a proveedor (con pago o cuenta corriente). */
+export function esMotivoCompraProveedor(motivo: string | null | undefined): boolean {
+  return (motivo ?? "").trim().toLowerCase() === "compra_proveedor";
+}
+
+/** Etiqueta mostrada en el `<select>` del modal de Ingreso de Mercadería. */
+export function etiquetaMotivoIngresoModal(
+  motivo: (typeof MOTIVOS_INGRESO_MODAL)[number],
+): string {
+  return "labelIngreso" in motivo ? motivo.labelIngreso : motivo.label;
+}
 
 export function etiquetaMotivo(motivo: string): string {
   if (motivo === "venta") return "Venta";

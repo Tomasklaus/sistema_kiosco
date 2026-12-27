@@ -1,6 +1,8 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import { esMotivoCompraProveedor } from "@/lib/bitacora";
 import { createClient } from "@/lib/supabase/server";
 import { verificarAccesoOperativo } from "@/lib/suscripcion-guard";
 import { nuevoIdOperacion } from "@/lib/utils";
@@ -342,6 +344,164 @@ export type ResultadoCompraMercaderia = {
  * - Si se elige descontar de caja (`efectivo` o `transferencia`) y no hay una caja abierta,
  *   devuelve un mensaje claro sin modificar el stock.
  */
+/** Genera un UUID v4 determinístico a partir de una semilla (para idempotencia en fallbacks). */
+function uuidDeterministico(seed: string): string {
+  const bytes = Buffer.from(createHash("sha256").update(seed).digest().subarray(0, 16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const h = bytes.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+export type ItemIngresoStock = {
+  producto_id: string;
+  cantidad: number;
+};
+
+export type InputIngresoStockSinDinero = {
+  items: ItemIngresoStock[];
+  motivo?: string;
+  detalle?: string | null;
+  operacion_id?: string;
+};
+
+export type ResultadoIngresoStockSinDinero = {
+  operacion_id: string;
+  movimiento_id: string | null;
+  motivo: string;
+  items_count: number;
+  duplicado?: boolean;
+};
+
+/**
+ * Registra un ingreso de stock SIN movimiento de dinero ni deuda con proveedor
+ * (reposición desde depósito, ajuste por inventario, devolución, carga inicial):
+ * - Suma únicamente `productos.stock` (NO modifica `precio_costo`).
+ * - NO crea registros en `compras_proveedor` ni egresos en caja.
+ * - NO exige un turno de caja abierto; si hay uno, deja una `nota_stock` ($0) en la bitácora.
+ */
+export async function registrarIngresoStockSinDinero(
+  input: InputIngresoStockSinDinero,
+): Promise<ActionResult<ResultadoIngresoStockSinDinero>> {
+  const acceso = await verificarAccesoOperativo();
+  if (!acceso.ok) return { ok: false, error: acceso.error };
+
+  const consolidado = new Map<string, number>();
+  for (const it of input.items ?? []) {
+    const cant = redondearStock(Number(it.cantidad) || 0);
+    if (!it.producto_id || cant <= 0) continue;
+    consolidado.set(it.producto_id, redondearStock((consolidado.get(it.producto_id) ?? 0) + cant));
+  }
+  const itemsLimpios: ItemIngresoStock[] = [...consolidado.entries()].map(([producto_id, cantidad]) => ({
+    producto_id,
+    cantidad,
+  }));
+
+  if (!itemsLimpios.length) {
+    return { ok: false, error: "Ingresá al menos un producto con cantidad mayor a cero" };
+  }
+
+  const motivo = input.motivo?.trim().toLowerCase() || "reposicion";
+  if (esMotivoCompraProveedor(motivo)) {
+    return { ok: false, error: "Para compras a proveedor usá registrarCompraMercaderia" };
+  }
+
+  const opId = input.operacion_id || nuevoIdOperacion();
+  const detalle = input.detalle?.trim() || null;
+  const supabase = await createClient();
+
+  const { data, error } = await supabase.rpc("registrar_ingreso_stock_sin_dinero", {
+    p_items: itemsLimpios,
+    p_motivo: motivo,
+    p_detalle: detalle,
+    p_operacion: opId,
+  });
+
+  if (!error && data) {
+    revalidatePath("/", "layout");
+    return { ok: true, data: data as ResultadoIngresoStockSinDinero };
+  }
+
+  // Fallback si la migración 0020 todavía no se aplicó en Supabase.
+  const faltaRpc0020 =
+    error &&
+    (error.code === "PGRST202" ||
+      error.code === "42883" ||
+      /could not find the function|registrar_ingreso_stock_sin_dinero.*does not exist/i.test(error.message));
+
+  if (!faltaRpc0020) {
+    return { ok: false, error: error?.message ?? "No se pudo registrar el ingreso de stock" };
+  }
+
+  const ids = itemsLimpios.map((i) => i.producto_id);
+  const { data: prodsActuales, error: prodErr } = await supabase
+    .from("productos")
+    .select("id, nombre, stock, unidad_venta")
+    .in("id", ids);
+
+  if (prodErr || !prodsActuales?.length) {
+    return { ok: false, error: prodErr?.message ?? "No se encontraron los productos seleccionados" };
+  }
+
+  const mapaProd = new Map(
+    (prodsActuales as { id: string; nombre: string; stock: number; unidad_venta: UnidadVenta }[]).map((p) => [p.id, p]),
+  );
+
+  // Validar todos los ítems antes de modificar cualquier fila.
+  for (const it of itemsLimpios) {
+    const p = mapaProd.get(it.producto_id);
+    if (!p) {
+      return { ok: false, error: "Uno de los productos seleccionados no existe" };
+    }
+    if (p.unidad_venta !== "kg" && it.cantidad % 1 !== 0) {
+      return { ok: false, error: `"${p.nombre}" se vende por unidad y requiere cantidad entera` };
+    }
+  }
+
+  const refIngreso = `ingreso:${opId}`;
+  for (const it of itemsLimpios) {
+    const p = mapaProd.get(it.producto_id)!;
+    const { error: errRpc } = await supabase.rpc("ajustar_stock_producto", {
+      p_producto: it.producto_id,
+      p_cantidad: it.cantidad,
+      p_operacion: uuidDeterministico(`${opId}:${it.producto_id}`),
+      p_motivo: motivo,
+      p_detalle: detalle,
+      p_afecta_caja: false,
+      p_referencia: refIngreso,
+      p_metodo_pago: null,
+    });
+
+    if (errRpc) {
+      if (!faltaRpcStock(errRpc)) {
+        return { ok: false, error: errRpc.message };
+      }
+      const rUpd = await actualizarProducto(
+        p.id,
+        { stock: redondearStock(Number(p.stock ?? 0) + it.cantidad) },
+        {
+          motivo,
+          detalle: detalle ?? undefined,
+          afecta_caja: false,
+          referencia: refIngreso,
+        },
+      );
+      if (!rUpd.ok) return { ok: false, error: rUpd.error ?? `Error al actualizar stock de ${p.nombre}` };
+    }
+  }
+
+  revalidatePath("/", "layout");
+  return {
+    ok: true,
+    data: {
+      operacion_id: opId,
+      movimiento_id: null,
+      motivo,
+      items_count: itemsLimpios.length,
+    },
+  };
+}
+
 export async function registrarCompraMercaderia(
   input: InputCompraMercaderia,
 ): Promise<ActionResult<ResultadoCompraMercaderia>> {
@@ -363,6 +523,33 @@ export async function registrarCompraMercaderia(
     return { ok: false, error: "Ingresá al menos un producto con cantidad mayor a cero" };
   }
 
+  const opId = input.operacion_id || nuevoIdOperacion();
+  const detalle = input.detalle?.trim() || null;
+  const motivo = input.motivo?.trim() || "compra_proveedor";
+
+  // Defensa en profundidad: motivos sin movimiento de dinero nunca crean compras ni egresos.
+  if (!esMotivoCompraProveedor(motivo)) {
+    const resSinDinero = await registrarIngresoStockSinDinero({
+      items: itemsLimpios.map(({ producto_id, cantidad }) => ({ producto_id, cantidad })),
+      motivo,
+      detalle,
+      operacion_id: opId,
+    });
+    if (!resSinDinero.ok || !resSinDinero.data) {
+      return { ok: false, error: resSinDinero.error ?? "No se pudo registrar el ingreso de stock" };
+    }
+    return {
+      ok: true,
+      data: {
+        compra_id: resSinDinero.data.operacion_id,
+        movimiento_id: resSinDinero.data.movimiento_id,
+        estado_pago: "pendiente",
+        total: 0,
+        duplicado: resSinDinero.data.duplicado,
+      },
+    };
+  }
+
   const estado: EstadoPagoCompra =
     input.estado_pago === "efectivo" || input.estado_pago === "transferencia"
       ? input.estado_pago
@@ -378,11 +565,8 @@ export async function registrarCompraMercaderia(
     };
   }
 
-  const opId = input.operacion_id || nuevoIdOperacion();
   const proveedor = input.proveedor?.trim() || null;
   const referencia = input.referencia?.trim() || null;
-  const detalle = input.detalle?.trim() || null;
-  const motivo = input.motivo?.trim() || "compra_proveedor";
 
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("registrar_compra_mercaderia", {
