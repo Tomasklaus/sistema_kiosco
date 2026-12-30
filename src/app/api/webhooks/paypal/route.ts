@@ -1,12 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-
-function getSupabaseAdmin() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key);
-}
+import { getSupabaseAdmin, registrarPagoSuscripcionIdempotente } from "@/lib/mercadopago-sync";
 
 async function obtenerTokenPayPal(): Promise<{ token: string; apiBase: string } | null> {
   const clientId = process.env.PAYPAL_CLIENT_ID;
@@ -147,7 +140,7 @@ export async function POST(req: Request) {
       }
 
       if (finalTenantId && finalUserId) {
-        await supabaseAdmin.from("suscripciones").upsert(
+        const { error: upsertErr } = await supabaseAdmin.from("suscripciones").upsert(
           {
             tenant_id: finalTenantId,
             usuario_id: finalUserId,
@@ -163,8 +156,11 @@ export async function POST(req: Request) {
           },
           { onConflict: "tenant_id" },
         );
+        if (upsertErr) {
+          console.error("Error haciendo upsert en suscripciones (webhook PayPal):", upsertErr);
+        }
       } else if (finalUserId) {
-        await supabaseAdmin
+        const { error: updateErr } = await supabaseAdmin
           .from("suscripciones")
           .update({
             estado: "activa",
@@ -177,6 +173,9 @@ export async function POST(req: Request) {
             updated_at: new Date().toISOString(),
           })
           .eq("usuario_id", finalUserId);
+        if (updateErr) {
+          console.error("Error actualizando suscripciones por usuario_id (webhook PayPal):", updateErr);
+        }
       }
     }
 
@@ -190,13 +189,16 @@ export async function POST(req: Request) {
       const nuevoEstado =
         eventType === "BILLING.SUBSCRIPTION.SUSPENDED" ? "pausada" : "cancelada";
       if (subscriptionId) {
-        await supabaseAdmin
+        const { error: updateErr } = await supabaseAdmin
           .from("suscripciones")
           .update({
             estado: nuevoEstado,
             updated_at: new Date().toISOString(),
           })
           .eq("proveedor_suscripcion_id", subscriptionId);
+        if (updateErr) {
+          console.error("Error actualizando estado de suscripción (webhook PayPal):", updateErr);
+        }
       }
     }
 
@@ -240,7 +242,7 @@ export async function POST(req: Request) {
         if (!esLlaveEnMano) {
           const baseMs = sub.fecha_fin ? Math.max(Date.now(), new Date(sub.fecha_fin).getTime()) : Date.now();
           const nuevaFin = new Date(baseMs + 30 * 24 * 60 * 60 * 1000).toISOString();
-          await supabaseAdmin
+          const { error: updateErr } = await supabaseAdmin
             .from("suscripciones")
             .update({
               estado: "activa",
@@ -251,19 +253,18 @@ export async function POST(req: Request) {
               updated_at: new Date().toISOString(),
             })
             .eq("id", sub.id);
+          if (updateErr) {
+            console.error("Error renovando suscripción (webhook PayPal):", updateErr);
+          }
         }
 
-        await supabaseAdmin.from("historial_pagos_suscripcion").upsert(
-          {
-            suscripcion_id: sub.id,
-            proveedor_pago_id: `pp_${String(resource.id || Date.now())}`,
-            monto,
-            moneda,
-            estado: esLlaveEnMano ? "llave_en_mano_aprobado" : "aprobado",
-            fecha_pago: new Date().toISOString(),
-          },
-          { onConflict: "proveedor_pago_id" },
-        );
+        await registrarPagoSuscripcionIdempotente(supabaseAdmin, {
+          suscripcionId: sub.id,
+          proveedorPagoId: `pp_${String(resource.id || Date.now())}`,
+          monto,
+          moneda,
+          estado: esLlaveEnMano ? "llave_en_mano_aprobado" : "aprobado",
+        });
       }
     }
 
