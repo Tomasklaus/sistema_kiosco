@@ -22,7 +22,9 @@ import {
   iniciarSuscripcionMercadoPago,
   iniciarSuscripcionPayPal,
 } from "@/actions/configuracion";
+import { confirmarSuscripcionMercadoPago } from "@/actions/mercadopago-confirm";
 import { confirmarSuscripcionPayPal } from "@/actions/paypal-confirm";
+import { MercadoPagoEmailModal } from "@/components/configuracion/mp-email-modal";
 import type { EstadoSuscripcionCalculado } from "@/lib/suscripcion";
 import type { RolUsuario } from "@/types";
 
@@ -59,6 +61,7 @@ export function SuscripcionVencidaScreen({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [loadingMp, setLoadingMp] = useState(false);
+  const [modalEmailMp, setModalEmailMp] = useState(false);
   const [loadingPp, setLoadingPp] = useState(false);
   const [verificando, setVerificando] = useState(false);
   const [descargando, setDescargando] = useState<string | null>(null);
@@ -91,7 +94,24 @@ export function SuscripcionVencidaScreen({
         router.refresh();
       }
     } else if (pago === "mp_exito") {
-      toast.success("¡Pago procesado! Aguardá unos instantes y tocá \"Verificar acceso\".");
+      const preapprovalId = searchParams.get("preapproval_id") || searchParams.get("id");
+      if (preapprovalId) {
+        toast.loading("Confirmando suscripción con Mercado Pago...", { id: "mp-confirm" });
+        confirmarSuscripcionMercadoPago(preapprovalId).then((res) => {
+          if (res.ok) {
+            toast.success("¡Suscripción activada con éxito!", { id: "mp-confirm" });
+            router.push("/pos");
+            router.refresh();
+          } else {
+            toast.info(
+              res.error || "Pago recibido. Si los días demoran en actualizarse, aguardá unos instantes.",
+              { id: "mp-confirm" },
+            );
+          }
+        });
+      } else {
+        toast.success("¡Pago procesado! Aguardá unos instantes y tocá \"Verificar acceso\".");
+      }
     } else if (pago === "cancelado") {
       toast.warning("El proceso de pago fue cancelado.");
     }
@@ -125,19 +145,27 @@ export function SuscripcionVencidaScreen({
     mensajeWhatsapp,
   )}`;
 
-  const iniciarPagoMP = async () => {
+  const iniciarPagoMP = () => {
+    setModalEmailMp(true);
+  };
+
+  const iniciarPagoMPConEmail = async (payerEmail: string) => {
     setLoadingMp(true);
     toast.info("Conectando con Mercado Pago...");
     try {
-      const res = await iniciarSuscripcionMercadoPago({ motivo: "renovacion" });
+      const res = await iniciarSuscripcionMercadoPago({
+        motivo: "renovacion",
+        payerEmail,
+      });
       if (!res.ok || !res.data?.url) {
         toast.error(res.error || "No se pudo iniciar el checkout en Mercado Pago");
         setLoadingMp(false);
         return;
       }
       window.location.href = res.data.url;
-    } catch {
-      toast.error("Error de red al conectar con Mercado Pago");
+    } catch (err) {
+      console.error("Error iniciando renovación Mercado Pago:", err);
+      toast.error("Error de red al conectar con Mercado Pago. Recargá la página e intentá de nuevo.");
       setLoadingMp(false);
     }
   };
@@ -420,6 +448,14 @@ export function SuscripcionVencidaScreen({
           </form>
         </div>
       </div>
+
+      <MercadoPagoEmailModal
+        open={modalEmailMp}
+        defaultEmail={emailUsuario}
+        loading={loadingMp}
+        onClose={() => setModalEmailMp(false)}
+        onConfirm={iniciarPagoMPConEmail}
+      />
     </div>
   );
 }

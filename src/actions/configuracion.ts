@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import {
   construirPayloadPreapprovalMP,
   construirPayloadPreferenciaLlaveMP,
+  normalizarEmailPayerMP,
   PAYPAL_DESCRIPTION_MAX_LENGTH,
   truncarTextoSeguro,
 } from "@/lib/mercadopago-checkout";
@@ -307,9 +308,19 @@ async function obtenerContextoCheckout() {
 export async function iniciarSuscripcionMercadoPago(opciones?: {
   motivo?: "suscripcion" | "renovacion";
   plan?: string;
+  payerEmail?: string;
 }): Promise<ActionResult<{ url: string }>> {
   const ctx = await obtenerContextoCheckout();
   if (!ctx) return { ok: false, error: "Debés iniciar sesión como dueño o administrador" };
+
+  let payerEmail = ctx.email;
+  if (opciones?.payerEmail !== undefined) {
+    const validado = normalizarEmailPayerMP(opciones.payerEmail);
+    if (!validado) {
+      return { ok: false, error: "Ingresá un e-mail de Mercado Pago válido." };
+    }
+    payerEmail = validado;
+  }
 
   const baseUrl = await obtenerBaseUrl();
 
@@ -320,7 +331,7 @@ export async function iniciarSuscripcionMercadoPago(opciones?: {
       const payload = construirPayloadPreapprovalMP({
         tenantId: ctx.tenantId,
         userId: ctx.userId,
-        email: ctx.email,
+        email: payerEmail,
         negocioNombre: ctx.negocioNombre,
         baseUrl,
         precio: PRECIO_PLAN_PIONERO,

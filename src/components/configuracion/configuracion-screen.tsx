@@ -38,9 +38,11 @@ import {
   type NegocioConfig,
   type SuscripcionInfo,
 } from "@/actions/configuracion";
+import { confirmarSuscripcionMercadoPago } from "@/actions/mercadopago-confirm";
 import { confirmarSuscripcionPayPal } from "@/actions/paypal-confirm";
 import { METODOS_PAGO_DEFAULT } from "@/lib/suscripcion";
 import { LlaveEnManoModal } from "@/components/configuracion/llave-en-mano-modal";
+import { MercadoPagoEmailModal } from "@/components/configuracion/mp-email-modal";
 import { AfipConfigPanel } from "@/components/configuracion/afip-config-panel";
 import { formatARS } from "@/lib/utils";
 import type { AfipConfigPublic } from "@/types";
@@ -163,6 +165,8 @@ export function ConfiguracionScreen({
   const [loadingPp, setLoadingPp] = useState(false);
   // Modal del servicio opcional "Llave en Mano"
   const [modalLlave, setModalLlave] = useState(false);
+  // Modal para confirmar/editar el e-mail de Mercado Pago
+  const [modalEmailMp, setModalEmailMp] = useState(false);
 
   // Formulario negocio
   const [nombreNegocio, setNombreNegocio] = useState(negocio.nombre || "");
@@ -195,7 +199,23 @@ export function ConfiguracionScreen({
         toast.success("¡Pago procesado con éxito! Tu suscripción se actualizará en instantes.");
       }
     } else if (pago === "mp_exito") {
-      toast.success("¡Pago procesado con éxito! Tu suscripción se actualizará en instantes.");
+      const preapprovalId = searchParams.get("preapproval_id") || searchParams.get("id");
+      if (preapprovalId) {
+        toast.loading("Confirmando suscripción con Mercado Pago...", { id: "mp-confirm" });
+        confirmarSuscripcionMercadoPago(preapprovalId).then((res) => {
+          if (res.ok) {
+            toast.success("¡Suscripción activada con éxito!", { id: "mp-confirm" });
+            window.location.href = "/configuracion";
+          } else {
+            toast.info(
+              res.error || "Pago recibido. Si los días demoran en actualizarse, aguardá unos instantes.",
+              { id: "mp-confirm" },
+            );
+          }
+        });
+      } else {
+        toast.success("¡Pago procesado con éxito! Tu suscripción se actualizará en instantes.");
+      }
     } else if (pago === "llave_exito") {
       toast.success("¡Pago del Servicio Llave en Mano recibido! Te contactaremos a la brevedad.");
     } else if (pago === "pendiente") {
@@ -236,19 +256,27 @@ export function ConfiguracionScreen({
     });
   };
 
-  const handleSuscribirMP = async () => {
+  const handleSuscribirMP = () => {
+    setModalEmailMp(true);
+  };
+
+  const iniciarPagoMPConEmail = async (payerEmail: string) => {
     setLoadingMp(true);
     toast.info("Conectando con Mercado Pago...");
     try {
-      const res = await iniciarSuscripcionMercadoPago();
+      const res = await iniciarSuscripcionMercadoPago({
+        motivo: "suscripcion",
+        payerEmail,
+      });
       if (!res.ok || !res.data?.url) {
         toast.error(res.error || "No se pudo conectar con Mercado Pago");
         setLoadingMp(false);
         return;
       }
       window.location.href = res.data.url;
-    } catch {
-      toast.error("Error de red al conectar con Mercado Pago");
+    } catch (err) {
+      console.error("Error iniciando suscripción Mercado Pago:", err);
+      toast.error("Error de red al conectar con Mercado Pago. Recargá la página e intentá de nuevo.");
       setLoadingMp(false);
     }
   };
@@ -725,6 +753,15 @@ export function ConfiguracionScreen({
 
       {/* Modal de contratación del servicio "Llave en Mano" */}
       <LlaveEnManoModal open={modalLlave} onClose={() => setModalLlave(false)} />
+
+      {/* Modal para confirmar/editar el e-mail de Mercado Pago */}
+      <MercadoPagoEmailModal
+        open={modalEmailMp}
+        defaultEmail={usuario.email}
+        loading={loadingMp}
+        onClose={() => setModalEmailMp(false)}
+        onConfirm={iniciarPagoMPConEmail}
+      />
     </div>
   );
 }

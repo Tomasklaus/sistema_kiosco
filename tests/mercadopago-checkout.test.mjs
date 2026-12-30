@@ -8,6 +8,8 @@ import {
   construirPayloadPreapprovalMP,
   construirPayloadPreferenciaLlaveMP,
   construirReasonSuscripcionMP,
+  normalizarEmailPayerMP,
+  parseExternalRefMP,
 } from "../src/lib/mercadopago-checkout.ts";
 
 const TENANT_ID = "11111111-2222-3333-4444-555555555555";
@@ -102,4 +104,36 @@ test("preferencia Llave en Mano con tenant de 80+ caracteres mantiene título co
   assert.equal(payload.metadata.motivo, "llave_en_mano");
   assert.ok(!/\s{2,}/.test(payload.metadata.negocio_nombre));
   assert.ok(payload.metadata.negocio_nombre.length <= 200);
+});
+
+test("normalizarEmailPayerMP normaliza correos válidos y rechaza inválidos", () => {
+  assert.equal(normalizarEmailPayerMP("  Test.User@Gmail.COM  "), "test.user@gmail.com");
+  assert.equal(normalizarEmailPayerMP(""), null);
+  assert.equal(normalizarEmailPayerMP("   "), null);
+  assert.equal(normalizarEmailPayerMP("sin-arroba.com"), null);
+  assert.equal(normalizarEmailPayerMP("user@sin-dominio"), null);
+  assert.equal(normalizarEmailPayerMP(null), null);
+});
+
+test("parseExternalRefMP soporta formatos nuevo, legacy y llave en mano", () => {
+  assert.deepEqual(parseExternalRefMP(`${TENANT_ID}:${USER_ID}:renovacion:Kiosco Central`), {
+    esLlaveEnMano: false,
+    tenantId: TENANT_ID,
+    usuarioId: USER_ID,
+  });
+  assert.deepEqual(parseExternalRefMP(`llave_en_mano:${TENANT_ID}:${USER_ID}`), {
+    esLlaveEnMano: true,
+    tenantId: TENANT_ID,
+    usuarioId: USER_ID,
+  });
+  assert.deepEqual(parseExternalRefMP(`${TENANT_ID}:${USER_ID}`), {
+    esLlaveEnMano: false,
+    tenantId: TENANT_ID,
+    usuarioId: USER_ID,
+  });
+  assert.deepEqual(parseExternalRefMP(""), {
+    esLlaveEnMano: false,
+    tenantId: null,
+    usuarioId: null,
+  });
 });

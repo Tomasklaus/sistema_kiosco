@@ -174,3 +174,50 @@ export function construirPayloadPreferenciaLlaveMP(params: {
     notification_url: `${params.baseUrl}/api/webhooks/mercadopago`,
   };
 }
+
+const EMAIL_SIMPLE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Normaliza y valida el e-mail del pagador para Mercado Pago.
+ * Devuelve el e-mail en minúsculas sin espacios o `null` si no tiene formato válido.
+ */
+export function normalizarEmailPayerMP(email?: string | null): string | null {
+  if (typeof email !== "string") return null;
+  const normalizado = email.trim().toLowerCase();
+  if (!normalizado || !EMAIL_SIMPLE_RE.test(normalizado)) return null;
+  return normalizado;
+}
+
+/**
+ * Extrae `tenantId` y `usuarioId` desde `external_reference` (formato `tenantId:userId`,
+ * `tenantId:userId:motivo:nombre`, `llave_en_mano:tenantId:userId` o solo un UUID).
+ */
+export function parseExternalRefMP(raw: unknown): {
+  esLlaveEnMano: boolean;
+  tenantId: string | null;
+  usuarioId: string | null;
+} {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return { esLlaveEnMano: false, tenantId: null, usuarioId: null };
+  }
+  const partes = raw.trim().split(":");
+  if (partes[0] === "llave_en_mano") {
+    return {
+      esLlaveEnMano: true,
+      tenantId: partes[1] ?? null,
+      usuarioId: partes[2] ?? null,
+    };
+  }
+  if (partes.length >= 2) {
+    return {
+      esLlaveEnMano: false,
+      tenantId: partes[0] ?? null,
+      usuarioId: partes[1] ?? null,
+    };
+  }
+  return {
+    esLlaveEnMano: false,
+    tenantId: null,
+    usuarioId: partes[0] ?? null,
+  };
+}
