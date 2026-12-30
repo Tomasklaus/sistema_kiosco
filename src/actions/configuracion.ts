@@ -4,6 +4,12 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import {
+  construirPayloadPreapprovalMP,
+  construirPayloadPreferenciaLlaveMP,
+  PAYPAL_DESCRIPTION_MAX_LENGTH,
+  truncarTextoSeguro,
+} from "@/lib/mercadopago-checkout";
+import {
   calcularEstadoSuscripcion,
   METODOS_PAGO_DEFAULT,
   type EstadoSuscripcion,
@@ -298,36 +304,37 @@ async function obtenerContextoCheckout() {
  * Crea una suscripción mensual en Mercado Pago (Preapproval) o redirige al link
  * de plan configurado en variables de entorno.
  */
-export async function iniciarSuscripcionMercadoPago(): Promise<ActionResult<{ url: string }>> {
+export async function iniciarSuscripcionMercadoPago(opciones?: {
+  motivo?: "suscripcion" | "renovacion";
+  plan?: string;
+}): Promise<ActionResult<{ url: string }>> {
   const ctx = await obtenerContextoCheckout();
   if (!ctx) return { ok: false, error: "Debés iniciar sesión como dueño o administrador" };
 
   const baseUrl = await obtenerBaseUrl();
-  const externalRef = `${ctx.tenantId}:${ctx.userId}`;
 
-  // 1. Si hay MP_ACCESS_TOKEN, creamos el preapproval dinámico con external_reference y back_url
+  // 1. Si hay MP_ACCESS_TOKEN, creamos el preapproval dinámico con reason corto, external_reference y back_url
   const mpToken = process.env.MP_ACCESS_TOKEN;
   if (mpToken) {
     try {
+      const payload = construirPayloadPreapprovalMP({
+        tenantId: ctx.tenantId,
+        userId: ctx.userId,
+        email: ctx.email,
+        negocioNombre: ctx.negocioNombre,
+        baseUrl,
+        precio: PRECIO_PLAN_PIONERO,
+        plan: opciones?.plan,
+        motivo: opciones?.motivo ?? "suscripcion",
+      });
+
       const response = await fetch("https://api.mercadopago.com/preapproval", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${mpToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          reason: `Suscripción Mensual Mi Kiosko Stock (Plan Pioneros) — ${ctx.negocioNombre}`,
-          external_reference: externalRef,
-          payer_email: ctx.email,
-          auto_recurring: {
-            frequency: 1,
-            frequency_type: "months",
-            transaction_amount: PRECIO_PLAN_PIONERO,
-            currency_id: "ARS",
-          },
-          back_url: `${baseUrl}/configuracion?pago=mp_exito`,
-          status: "pending",
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await response.json();
@@ -473,7 +480,10 @@ export async function iniciarSuscripcionPayPal(): Promise<ActionResult<{ url: st
           purchase_units: [
             {
               custom_id: customId,
-              description: `Suscripción Mensual Mi Kiosko Stock (Plan Pioneros) — ${ctx.negocioNombre}`,
+              description: truncarTextoSeguro(
+                "MiKioskoStock - Plan Pioneros",
+                PAYPAL_DESCRIPTION_MAX_LENGTH,
+              ),
               amount: {
                 currency_code: "USD",
                 value: PRECIO_PLAN_PIONERO_USD.toFixed(2),
@@ -539,34 +549,22 @@ export async function iniciarPagoLlaveEnMano(
     const mpToken = process.env.MP_ACCESS_TOKEN;
     if (mpToken) {
       try {
+        const payload = construirPayloadPreferenciaLlaveMP({
+          tenantId: ctx.tenantId,
+          userId: ctx.userId,
+          email: ctx.email,
+          negocioNombre: ctx.negocioNombre,
+          baseUrl,
+          precio: PRECIO_LLAVE_EN_MANO_ARS,
+        });
+
         const res = await fetch("https://api.mercadopago.com/checkout/preferences", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${mpToken}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            items: [
-              {
-                id: "llave_en_mano",
-                title: `Servicio Llave en Mano — Mi Kiosko Stock (${ctx.negocioNombre})`,
-                description:
-                  "Carga inicial de catálogo, configuración de lector de barras y capacitación en vivo.",
-                quantity: 1,
-                currency_id: "ARS",
-                unit_price: PRECIO_LLAVE_EN_MANO_ARS,
-              },
-            ],
-            payer: { email: ctx.email },
-            external_reference: externalRef,
-            back_urls: {
-              success: `${baseUrl}/configuracion?pago=llave_exito`,
-              failure: `${baseUrl}/configuracion?pago=cancelado`,
-              pending: `${baseUrl}/configuracion?pago=pendiente`,
-            },
-            auto_return: "approved",
-            notification_url: `${baseUrl}/api/webhooks/mercadopago`,
-          }),
+          body: JSON.stringify(payload),
         });
 
         const data = await res.json();
@@ -611,7 +609,10 @@ export async function iniciarPagoLlaveEnMano(
           purchase_units: [
             {
               custom_id: externalRef,
-              description: `Servicio Llave en Mano — Mi Kiosko Stock (${ctx.negocioNombre})`,
+              description: truncarTextoSeguro(
+                "MiKioskoStock - Llave en Mano",
+                PAYPAL_DESCRIPTION_MAX_LENGTH,
+              ),
               amount: {
                 currency_code: "USD",
                 value: PRECIO_LLAVE_EN_MANO_USD.toFixed(2),

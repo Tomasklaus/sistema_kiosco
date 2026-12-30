@@ -129,7 +129,7 @@ export function SuscripcionVencidaScreen({
     setLoadingMp(true);
     toast.info("Conectando con Mercado Pago...");
     try {
-      const res = await iniciarSuscripcionMercadoPago();
+      const res = await iniciarSuscripcionMercadoPago({ motivo: "renovacion" });
       if (!res.ok || !res.data?.url) {
         toast.error(res.error || "No se pudo iniciar el checkout en Mercado Pago");
         setLoadingMp(false);
