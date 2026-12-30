@@ -39,7 +39,8 @@ import {
   type AdminUsuario,
   type PanelAdminData,
 } from "@/actions/admin";
-import { cn, formatARS } from "@/lib/utils";
+import { tieneRegistrosUsd } from "@/lib/admin-metricas";
+import { cn, formatARS, formatUSD } from "@/lib/utils";
 
 const fecha = (iso: string | null | undefined) =>
   iso
@@ -73,8 +74,8 @@ function KpiCard({
   colorTexto,
 }: {
   titulo: string;
-  valor: string;
-  subtitulo?: string;
+  valor: React.ReactNode;
+  subtitulo?: React.ReactNode;
   icono: React.ElementType;
   gradiente: string;
   borde: string;
@@ -94,10 +95,10 @@ function KpiCard({
           <Icon className="size-4" />
         </div>
       </div>
-      <p className={cn("mt-3 text-2xl sm:text-3xl font-extrabold tracking-tight", colorTexto)}>
+      <div className={cn("mt-3 text-2xl sm:text-3xl font-extrabold tracking-tight", colorTexto)}>
         {valor}
-      </p>
-      {subtitulo && <p className="mt-1 text-xs opacity-80 font-medium">{subtitulo}</p>}
+      </div>
+      {subtitulo && <div className="mt-1 text-xs opacity-80 font-medium">{subtitulo}</div>}
     </div>
   );
 }
@@ -221,6 +222,8 @@ export function AdminScreen({
   const [fechaCustomPorTenant, setFechaCustomPorTenant] = useState<Record<string, string>>({});
   const [expandedTenantId, setExpandedTenantId] = useState<string | null>(null);
   const [ahora] = useState(() => Date.now());
+  const mostrarUsd = tieneRegistrosUsd(r);
+  const textoPagos = (n: number) => `${n} ${n === 1 ? "pago" : "pagos"}`;
 
   const handleAgregarDias = (tenant: AdminTenant, dias: number) => {
     if (!Number.isFinite(dias) || Math.trunc(dias) === 0) {
@@ -532,10 +535,44 @@ export function AdminScreen({
             />
             <KpiCard
               titulo="Abonos & Cobros SaaS"
-              valor={formatARS(r.abonos_estimados_mensuales_ars)}
-              subtitulo={`Cobrado hist.: ${formatARS(r.ingresos_cobrados_ars)}${
-                r.ingresos_cobrados_usd > 0 ? ` + US$${r.ingresos_cobrados_usd}` : ""
-              } (${r.pagos_aprobados_count} pagos)`}
+              valor={
+                mostrarUsd ? (
+                  <div className="space-y-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-200/75">
+                        ARS
+                      </span>
+                      <span>{formatARS(r.abonos_estimados_mensuales_ars)}</span>
+                    </div>
+                    <div className="flex items-baseline gap-2 text-lg sm:text-xl font-bold text-cyan-200">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-200/75">
+                        USD
+                      </span>
+                      <span>{formatUSD(r.abonos_estimados_mensuales_usd)}</span>
+                    </div>
+                  </div>
+                ) : (
+                  formatARS(r.abonos_estimados_mensuales_ars)
+                )
+              }
+              subtitulo={
+                mostrarUsd ? (
+                  <div className="space-y-0.5">
+                    <p>
+                      Cobrado hist. ARS: {formatARS(r.ingresos_cobrados_ars)} (
+                      {textoPagos(r.pagos_aprobados_ars_count)})
+                    </p>
+                    <p>
+                      Cobrado hist. USD: {formatUSD(r.ingresos_cobrados_usd)} (
+                      {textoPagos(r.pagos_aprobados_usd_count)})
+                    </p>
+                  </div>
+                ) : (
+                  `Cobrado hist.: ${formatARS(r.ingresos_cobrados_ars)} (${textoPagos(
+                    r.pagos_aprobados_ars_count
+                  )})`
+                )
+              }
               icono={CreditCard}
               gradiente="from-cyan-500/20 to-cyan-500/5"
               borde="border-cyan-500/30"
@@ -553,7 +590,17 @@ export function AdminScreen({
             <KpiCard
               titulo="Actividad & Ticket"
               valor={`${r.activos_7d} de ${r.negocios}`}
-              subtitulo={`${r.porcentaje_activos}% vendió en 7d · Ticket ${formatARS(r.ticket_promedio)}`}
+              subtitulo={
+                <>
+                  {r.porcentaje_activos}% vendió en 7d ·{" "}
+                  <span
+                    title="Promedio por venta: Total facturado / Ventas totales"
+                    className="cursor-help underline decoration-dotted underline-offset-2"
+                  >
+                    Ticket prom. {formatARS(r.ticket_promedio)}
+                  </span>
+                </>
+              }
               icono={TrendingUp}
               gradiente="from-teal-500/20 to-teal-500/5"
               borde="border-teal-500/30"
@@ -827,7 +874,7 @@ export function AdminScreen({
                           {t.ultimo_pago
                             ? `Últ. pago: ${fecha(t.ultimo_pago.fecha)} (${
                                 t.ultimo_pago.moneda === "USD"
-                                  ? `US$${t.ultimo_pago.monto}`
+                                  ? formatUSD(t.ultimo_pago.monto)
                                   : formatARS(t.ultimo_pago.monto)
                               })`
                             : "Sin pagos"}

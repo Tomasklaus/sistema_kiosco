@@ -4,6 +4,12 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createStrictAdminClient, isServiceRoleConfigured } from "@/lib/supabase/admin";
 import {
+  calcularMetricasSaas,
+  esPagoSuscripcionAprobado,
+  normalizarMonedaPago,
+  normalizarMonedaSuscripcion,
+} from "@/lib/admin-metricas";
+import {
   calcularEstadoSuscripcion,
   type EstadoVigencia,
 } from "@/lib/suscripcion";
@@ -18,12 +24,6 @@ const SUPERADMIN_EMAILS = [
 ];
 
 const PAGE_SIZE = 1000;
-const PAGOS_APROBADOS = new Set([
-  "aprobado",
-  "approved",
-  "completed",
-  "llave_en_mano_aprobado",
-]);
 
 export type EstadoEfectivoTenant =
   | "activa"
@@ -48,9 +48,14 @@ export interface AdminResumen {
   ticket_promedio: number;
   porcentaje_activos: number;
   abonos_estimados_mensuales_ars: number;
+  abonos_estimados_mensuales_usd: number;
+  abonos_activos_ars_count: number;
+  abonos_activos_usd_count: number;
   ingresos_cobrados_ars: number;
   ingresos_cobrados_usd: number;
   pagos_aprobados_count: number;
+  pagos_aprobados_ars_count: number;
+  pagos_aprobados_usd_count: number;
   desglose_pagos: Record<string, { cantidad: number; monto: number }>;
   desglose_suscripciones: {
     activa: number;
@@ -546,10 +551,12 @@ export async function obtenerPanelAdmin(): Promise<PanelAdminResult> {
       }
     });
 
-    // Suscripciones por tenant (resuelve tenant_id directo o por usuario_id legacy)
+    // Suscripciones por id y por tenant (resuelve tenant_id directo o por usuario_id legacy)
+    const subById = new Map<string, SuscripcionRow>();
     const suscripcionesPorTenant = new Map<string, SuscripcionRow>();
     const subIdToTenantId = new Map<string, string>();
     suscripcionesData.forEach((s) => {
+      subById.set(s.id, s);
       const tId = s.tenant_id ?? (s.usuario_id ? userToTenantMap.get(s.usuario_id) : undefined);
       if (tId) {
         subIdToTenantId.set(s.id, tId);
@@ -559,24 +566,14 @@ export async function obtenerPanelAdmin(): Promise<PanelAdminResult> {
       }
     });
 
-    // Historial de pagos de suscripción (ingresos cobrados + último pago por tenant)
-    let ingresosCobradosArs = 0;
-    let ingresosCobradosUsd = 0;
-    let pagosAprobadosCount = 0;
+    // Último pago aprobado por tenant (normalizando moneda sin convertir)
     const ultimoPagoPorTenant = new Map<string, AdminUltimoPago>();
 
     pagosData.forEach((p) => {
-      const estadoNorm = (p.estado || "").toLowerCase().trim();
-      if (!PAGOS_APROBADOS.has(estadoNorm)) return;
+      if (!esPagoSuscripcionAprobado(p.estado)) return;
 
       const monto = Number(p.monto) || 0;
-      const moneda = (p.moneda || "ARS").toUpperCase();
-      pagosAprobadosCount += 1;
-      if (moneda === "USD") {
-        ingresosCobradosUsd += monto;
-      } else {
-        ingresosCobradosArs += monto;
-      }
+      const moneda = normalizarMonedaPago(p, subById.get(p.suscripcion_id));
 
       const tenantId = subIdToTenantId.get(p.suscripcion_id);
       const fechaPago = p.fecha_pago ?? p.created_at ?? "";
@@ -605,7 +602,11 @@ export async function obtenerPanelAdmin(): Promise<PanelAdminResult> {
       suspendido: 0,
     };
 
-    let abonosEstimadosMensualesArs = 0;
+    const suscripcionesActivas: Array<{
+      precio: number | string | null;
+      moneda: string | null;
+      proveedor: string | null;
+    }> = [];
 
     // Enriquecer cada comercio (LEFT-join en memoria: nunca descarta comercios sin ventas ni sin suscripción)
     const tenantsEnriquecidos: AdminTenant[] = tenantsData.map((t) => {
@@ -651,9 +652,13 @@ export async function obtenerPanelAdmin(): Promise<PanelAdminResult> {
       desgloseSuscripciones[estadoEfectivo] += 1;
 
       const suscripcionPrecio = Number(sub?.precio) || 0;
-      const suscripcionMoneda = (sub?.moneda || "ARS").toUpperCase();
-      if (estadoEfectivo === "activa" && suscripcionMoneda === "ARS") {
-        abonosEstimadosMensualesArs += suscripcionPrecio;
+      const suscripcionMoneda = normalizarMonedaSuscripcion(sub?.moneda, sub?.proveedor);
+      if (estadoEfectivo === "activa") {
+        suscripcionesActivas.push({
+          precio: suscripcionPrecio,
+          moneda: sub?.moneda ?? "ARS",
+          proveedor: sub?.proveedor ?? null,
+        });
       }
 
       const candidatosActividad = [statsVenta.ultima, t.updated_at ?? null, t.created_at].filter(
@@ -759,6 +764,12 @@ export async function obtenerPanelAdmin(): Promise<PanelAdminResult> {
       desgloseSuscripciones.pausada +
       desgloseSuscripciones.suspendido;
 
+    const metricasSaas = calcularMetricasSaas({
+      suscripcionesActivas,
+      pagos: pagosData,
+      suscripcionesPorId: subById,
+    });
+
     const resumen: AdminResumen = {
       negocios: tenantsData.length,
       comercios_operativos: comerciosOperativos,
@@ -778,10 +789,7 @@ export async function obtenerPanelAdmin(): Promise<PanelAdminResult> {
       porcentaje_activos: tenantsData.length
         ? Math.round((tenantsConVentas7d.size / tenantsData.length) * 100)
         : 0,
-      abonos_estimados_mensuales_ars: abonosEstimadosMensualesArs,
-      ingresos_cobrados_ars: ingresosCobradosArs,
-      ingresos_cobrados_usd: ingresosCobradosUsd,
-      pagos_aprobados_count: pagosAprobadosCount,
+      ...metricasSaas,
       desglose_pagos: desglosePagos,
       desglose_suscripciones: desgloseSuscripciones,
     };

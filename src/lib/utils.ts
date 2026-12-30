@@ -8,6 +8,12 @@ export function cn(...inputs: ClassValue[]) {
 export const formatARS = (n: number) =>
   new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(n);
 
+export const formatUSD = (n: number) =>
+  `US$${new Intl.NumberFormat("es-AR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n)}`;
+
 /**
  * Identificador único (UUID v4) para una operación que no debe aplicarse dos
  * veces (doble clic, reintento de red). `crypto.randomUUID` sólo existe en
