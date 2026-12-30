@@ -95,23 +95,19 @@ export function SuscripcionVencidaScreen({
       }
     } else if (pago === "mp_exito") {
       const preapprovalId = searchParams.get("preapproval_id") || searchParams.get("id");
-      if (preapprovalId) {
-        toast.loading("Confirmando suscripción con Mercado Pago...", { id: "mp-confirm" });
-        confirmarSuscripcionMercadoPago(preapprovalId).then((res) => {
-          if (res.ok) {
-            toast.success("¡Suscripción activada con éxito!", { id: "mp-confirm" });
-            router.push("/pos");
-            router.refresh();
-          } else {
-            toast.info(
-              res.error || "Pago recibido. Si los días demoran en actualizarse, aguardá unos instantes.",
-              { id: "mp-confirm" },
-            );
-          }
-        });
-      } else {
-        toast.success("¡Pago procesado! Aguardá unos instantes y tocá \"Verificar acceso\".");
-      }
+      toast.loading("Confirmando suscripción con Mercado Pago...", { id: "mp-confirm" });
+      confirmarSuscripcionMercadoPago(preapprovalId).then((res) => {
+        if (res.ok) {
+          toast.success("¡Suscripción activada con éxito!", { id: "mp-confirm" });
+          router.push("/pos");
+          router.refresh();
+        } else {
+          toast.error(
+            res.error || "No se pudo confirmar la suscripción en Mercado Pago todavía.",
+            { id: "mp-confirm" },
+          );
+        }
+      });
     } else if (pago === "cancelado") {
       toast.warning("El proceso de pago fue cancelado.");
     }
@@ -221,10 +217,25 @@ export function SuscripcionVencidaScreen({
     }
   };
 
-  const verificarAcceso = () => {
+  const verificarAcceso = async () => {
     setVerificando(true);
-    router.refresh();
-    setTimeout(() => setVerificando(false), 1200);
+    try {
+      if (pagosOnline.mercadopago) {
+        const res = await confirmarSuscripcionMercadoPago();
+        if (res.ok) {
+          toast.success("¡Suscripción activada con éxito!");
+          router.push("/pos");
+          router.refresh();
+          return;
+        }
+        toast.info(res.error || "Todavía no se confirmó la suscripción. Verificando estado...");
+      }
+      router.refresh();
+    } catch {
+      router.refresh();
+    } finally {
+      setTimeout(() => setVerificando(false), 600);
+    }
   };
 
   return (

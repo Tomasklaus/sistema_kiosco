@@ -26,6 +26,7 @@ import {
   GraduationCap,
   Headset,
   ReceiptText,
+  RefreshCw,
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -167,6 +168,7 @@ export function ConfiguracionScreen({
   const [modalLlave, setModalLlave] = useState(false);
   // Modal para confirmar/editar el e-mail de Mercado Pago
   const [modalEmailMp, setModalEmailMp] = useState(false);
+  const [verificandoMp, setVerificandoMp] = useState(false);
 
   // Formulario negocio
   const [nombreNegocio, setNombreNegocio] = useState(negocio.nombre || "");
@@ -200,22 +202,18 @@ export function ConfiguracionScreen({
       }
     } else if (pago === "mp_exito") {
       const preapprovalId = searchParams.get("preapproval_id") || searchParams.get("id");
-      if (preapprovalId) {
-        toast.loading("Confirmando suscripción con Mercado Pago...", { id: "mp-confirm" });
-        confirmarSuscripcionMercadoPago(preapprovalId).then((res) => {
-          if (res.ok) {
-            toast.success("¡Suscripción activada con éxito!", { id: "mp-confirm" });
-            window.location.href = "/configuracion";
-          } else {
-            toast.info(
-              res.error || "Pago recibido. Si los días demoran en actualizarse, aguardá unos instantes.",
-              { id: "mp-confirm" },
-            );
-          }
-        });
-      } else {
-        toast.success("¡Pago procesado con éxito! Tu suscripción se actualizará en instantes.");
-      }
+      toast.loading("Confirmando suscripción con Mercado Pago...", { id: "mp-confirm" });
+      confirmarSuscripcionMercadoPago(preapprovalId).then((res) => {
+        if (res.ok) {
+          toast.success("¡Suscripción activada con éxito!", { id: "mp-confirm" });
+          window.location.href = "/configuracion";
+        } else {
+          toast.error(
+            res.error || "No se pudo confirmar la suscripción en Mercado Pago todavía.",
+            { id: "mp-confirm" },
+          );
+        }
+      });
     } else if (pago === "llave_exito") {
       toast.success("¡Pago del Servicio Llave en Mano recibido! Te contactaremos a la brevedad.");
     } else if (pago === "pendiente") {
@@ -278,6 +276,30 @@ export function ConfiguracionScreen({
       console.error("Error iniciando suscripción Mercado Pago:", err);
       toast.error("Error de red al conectar con Mercado Pago. Recargá la página e intentá de nuevo.");
       setLoadingMp(false);
+    }
+  };
+
+  const handleVerificarMP = async () => {
+    setVerificandoMp(true);
+    toast.loading("Verificando suscripción en Mercado Pago...", { id: "mp-verify" });
+    try {
+      const res = await confirmarSuscripcionMercadoPago();
+      if (res.ok) {
+        toast.success("¡Suscripción activada con éxito!", { id: "mp-verify" });
+        window.location.href = "/configuracion";
+      } else {
+        toast.error(
+          res.error || "Todavía no se encontró una suscripción autorizada.",
+          { id: "mp-verify" },
+        );
+      }
+    } catch (err) {
+      console.error("Error verificando suscripción Mercado Pago:", err);
+      toast.error("No se pudo verificar la suscripción. Recargá la página e intentá de nuevo.", {
+        id: "mp-verify",
+      });
+    } finally {
+      setVerificandoMp(false);
     }
   };
 
@@ -469,23 +491,37 @@ export function ConfiguracionScreen({
               </p>
             </div>
 
-            {suscripcion.operativa ? (
-              <div className="text-right">
-                <span className="text-xs text-slate-400">
-                  {suscripcion.estado === "prueba" ? "Fin de prueba gratis" : "Próximo vencimiento / renovación"}
-                </span>
-                <p className="text-sm font-semibold text-emerald-400">
-                  {suscripcion.fecha_fin
-                    ? `${new Date(suscripcion.fecha_fin).toLocaleDateString("es-AR")} (${Math.max(0, suscripcion.dias_restantes)} días)`
-                    : "Automática mensual"}
-                </p>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-500/25 px-4 py-2 text-xs text-amber-200">
-                <Sparkles className="size-4 shrink-0 text-amber-400" />
-                Elegí Mercado Pago o PayPal abajo para activar tu cuenta de inmediato.
-              </div>
-            )}
+            <div className="flex flex-col items-end gap-2">
+              {suscripcion.operativa ? (
+                <div className="text-right">
+                  <span className="text-xs text-slate-400">
+                    {suscripcion.estado === "prueba" ? "Fin de prueba gratis" : "Próximo vencimiento / renovación"}
+                  </span>
+                  <p className="text-sm font-semibold text-emerald-400">
+                    {suscripcion.fecha_fin
+                      ? `${new Date(suscripcion.fecha_fin).toLocaleDateString("es-AR")} (${Math.max(0, suscripcion.dias_restantes)} días)`
+                      : "Automática mensual"}
+                  </p>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 rounded-xl bg-amber-500/10 border border-amber-500/25 px-4 py-2 text-xs text-amber-200">
+                  <Sparkles className="size-4 shrink-0 text-amber-400" />
+                  Elegí Mercado Pago o PayPal abajo para activar tu cuenta de inmediato.
+                </div>
+              )}
+
+              {suscripcion.estado !== "activa" && (
+                <button
+                  type="button"
+                  onClick={handleVerificarMP}
+                  disabled={verificandoMp}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-60"
+                >
+                  <RefreshCw className={`size-3.5 ${verificandoMp ? "animate-spin" : ""}`} />
+                  Ya pagué / Verificar suscripción
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Opciones de Suscripción: Mercado Pago y PayPal */}
